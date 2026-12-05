@@ -134,6 +134,22 @@ def archives(admin: CurrentAdmin, db: DbSession) -> dict:
     return service.archive_summary(db)
 
 
+@router.get("/trends")
+def trends(
+    admin: CurrentAdmin,
+    db: DbSession,
+    date: str | None = Query(default=None),
+    weeks: int = Query(default=8, ge=2, le=16),
+) -> dict:
+    """Multi-week longitudinal trend series ending at the week containing ``date``."""
+    from app.services.stats import multi_week_trends
+
+    anchor = parse_date(date) if date else None
+    if date and anchor is None:
+        raise bad_request("invalid date, expected YYYY-MM-DD")
+    return multi_week_trends(db, anchor_week_start=anchor, weeks=weeks)
+
+
 @router.get("/stats")
 def stats(
     admin: CurrentAdmin,

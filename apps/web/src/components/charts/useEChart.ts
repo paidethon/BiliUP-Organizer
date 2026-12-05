@@ -27,6 +27,9 @@ async function loadECharts(): Promise<EChartsModule> {
         charts.BarChart,
         charts.LineChart,
         charts.HeatmapChart,
+        charts.PieChart,
+        charts.RadarChart,
+        charts.ScatterChart,
         components.GridComponent,
         components.TooltipComponent,
         components.LegendComponent,
@@ -34,6 +37,7 @@ async function loadECharts(): Promise<EChartsModule> {
         components.TitleComponent,
         components.MarkLineComponent,
         components.VisualMapComponent,
+        components.RadarComponent,
         renderers.CanvasRenderer,
       ]);
       return core;

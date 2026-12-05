@@ -384,3 +384,80 @@ def test_review_decide_accepts_override_and_unclassifiable(db: Session) -> None:
     assert up.group_id == g_right.id
     member_gids = {gm.group_id for gm in db.query(GroupMember).filter(GroupMember.up_mid == 901).all()}
     assert member_gids == {g_right.id}  # wrong group was NEVER added!
+
+
+def test_rich_history_and_multi_week_trends_analytics(db: Session) -> None:
+    g_tech = GroupLocal(name="数码")
+    db.add(g_tech)
+    db.flush()
+    up_f = UpUser(mid=5001, uname="已关注数码UP", group_id=g_tech.id, missing=False)
+    db.add(up_f)
+    db.add(GroupMember(up_mid=5001, group_id=g_tech.id))
+    db.add(
+        Video(
+            bvid="BV1fresh",
+            up_mid=5001,
+            title="首发评测",
+            pubdate="2026-10-01 10:00:00",
+            tname="数码",
+        )
+    )
+    # 2026-10-01 14:30 UTC = 2026-10-01 22:30 Shanghai (evening daypart)
+    db.add_all(
+        [
+            WatchHistory(
+                bvid="BV1fresh",
+                up_mid=5001,
+                title="首发评测",
+                view_at="2026-10-01 14:30:00",
+                progress=-1,
+                duration_seconds=600,
+            ),
+            WatchHistory(
+                bvid="BV1wild",
+                up_mid=9999,
+                title="野生推荐视频",
+                view_at="2026-10-01 14:45:00",
+                progress=150,
+                duration_seconds=300,
+            ),
+        ]
+    )
+    db.commit()
+
+    now = datetime(2026, 10, 4, 12, 0, tzinfo=UTC)
+    full = stats_service.range_stats(
+        db,
+        date(2026, 9, 28),
+        date(2026, 10, 5),
+        include_prev=True,
+        extras=True,
+        now=now,
+    )
+    assert full["views"] == 2
+    assert full["finished_count"] == 1
+    assert full["avg_completion_pct"] == 75.0
+    assert full["followed_split"]["followed_views"] == 1
+    assert full["followed_split"]["unfollowed_views"] == 1
+    assert len(full["unfollowed_top_ups"]) == 1
+    assert full["unfollowed_top_ups"][0]["mid"] == 9999
+    assert full["video_age_buckets"]["fresh_7d_ratio"] == 1.0
+    assert any(dp["key"] == "evening" and dp["views"] == 2 for dp in full["dayparts"])
+    assert full["insights"]["peak_hour"]["hour"] == 22
+
+    # Scoped by group_id filters out unfollowed UP 9999
+    scoped = stats_service.range_stats(
+        db,
+        date(2026, 9, 28),
+        date(2026, 10, 5),
+        group_id=g_tech.id,
+        extras=True,
+        now=now,
+    )
+    assert scoped["views"] == 1
+    assert scoped["distinct_ups"] == 1
+
+    trends = stats_service.multi_week_trends(db, anchor_week_start=date(2026, 9, 28), weeks=4, now=now)
+    assert len(trends["weeks"]) == 4
+    assert trends["weeks"][-1]["views"] == 2
+    assert "数码" in trends["group_series"]["groups"]

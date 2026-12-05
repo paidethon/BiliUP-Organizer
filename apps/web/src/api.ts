@@ -364,6 +364,112 @@ export interface HeatmapDay {
   hours: Array<{ views: number | null; seconds: number | null }>;
 }
 
+export interface DaypartPoint {
+  key: string;
+  label: string;
+  views: number;
+  seconds: number;
+  share: number;
+}
+
+export interface DurationCompletionPoint {
+  label: string;
+  views: number;
+  seconds: number;
+  avg_completion_pct: number | null;
+}
+
+export interface VideoAgeBuckets {
+  buckets: BucketPoint[];
+  matched: number;
+  total: number;
+  fresh_7d_ratio: number | null;
+}
+
+export interface FollowedSplit {
+  followed_views: number;
+  followed_seconds: number;
+  followed_ups: number;
+  unfollowed_views: number;
+  unfollowed_seconds: number;
+  unfollowed_ups: number;
+  followed_share: number;
+  daily: Array<{
+    date: string;
+    followed_views: number | null;
+    unfollowed_views: number | null;
+    covered: boolean;
+  }>;
+}
+
+export interface UnfollowedUpPoint {
+  mid: number;
+  uname: string | null;
+  views: number;
+  seconds: number;
+}
+
+export interface TagWatchPoint {
+  name: string;
+  color: string;
+  views: number;
+  seconds: number;
+  ups: number;
+}
+
+export interface UpScatterPoint {
+  mid: number;
+  uname: string;
+  group_name: string;
+  followed: boolean;
+  views: number;
+  seconds: number;
+  minutes: number;
+  avg_completion_pct: number | null;
+}
+
+export interface RewatchedVideoPoint {
+  bvid: string;
+  title: string;
+  up_mid: number | null;
+  up_uname: string | null;
+  views: number;
+  seconds: number;
+}
+
+export interface WatchInsights {
+  active_days: number;
+  covered_days: number;
+  longest_streak: number;
+  peak_day: { date: string; views: number; seconds: number } | null;
+  peak_hour: { hour: number; label: string; views: number } | null;
+  late_night_ratio: number;
+  weekday_daily_avg: number;
+  weekend_daily_avg: number;
+  followed_share: number;
+  binge_sessions: number;
+  max_session_videos: number;
+}
+
+export interface MultiWeekTrends {
+  weeks: Array<{
+    week_start: string;
+    week_end_exclusive: string;
+    label: string;
+    is_complete: boolean;
+    views: number;
+    seconds: number;
+    hours: number;
+    distinct_ups: number;
+    distinct_videos: number;
+    avg_completion_pct: number | null;
+  }>;
+  group_series: {
+    groups: string[];
+    by_group: Record<string, number[]>;
+  };
+}
+
 export interface RangeStats {
   metrics_version: string;
   timezone: string;
@@ -371,14 +477,20 @@ export interface RangeStats {
   views: number;
   watch_seconds_est: number;
   avg_watch_seconds: number | null;
+  avg_completion_pct?: number | null;
+  finished_count?: number;
   samples: { valid: number; bound: number; unknown: number };
   distinct_videos: number;
   distinct_ups: number;
   daily: DayPoint[];
   hourly: number[];
+  hourly_seconds?: number[];
   weekday: Array<{ label: string; value: number }>;
+  dayparts?: DaypartPoint[];
   duration_buckets?: { buckets: BucketPoint[]; unknown: number };
   completion_buckets?: { buckets: BucketPoint[]; unknown: number };
+  duration_completion?: DurationCompletionPoint[];
+  video_age_buckets?: VideoAgeBuckets;
   tname_top?: Array<{ name: string; views: number }>;
   tname_coverage?: { matched: number; total: number };
   by_group?: GroupPrefPoint[];
@@ -390,13 +502,22 @@ export interface RangeStats {
   group_coverage?: GroupCoveragePoint[];
   video_coverage?: VideoCoveragePoint[];
   explore_return?: ExploreReturnPoint[];
+  followed_split?: FollowedSplit;
+  unfollowed_top_ups?: UnfollowedUpPoint[];
+  top_tags?: TagWatchPoint[];
+  up_scatter?: UpScatterPoint[];
+  rewatched_videos?: RewatchedVideoPoint[];
+  insights?: WatchInsights;
   up_delta?: { risers: UpDeltaItem[]; fallers: UpDeltaItem[] };
   previous?: {
     period: { start: string; end_exclusive: string };
     views: number;
+    watch_seconds_est?: number;
+    avg_completion_pct?: number | null;
     distinct_videos: number;
     distinct_ups: number;
     daily: DayPoint[];
+    dayparts?: DaypartPoint[];
   };
   coverage: CoverageInfo;
   lists?: {
@@ -452,6 +573,10 @@ export interface HistoryItem {
   bvid: string;
   up_mid: number | null;
   up_uname: string | null;
+  is_followed?: boolean;
+  group_name?: string | null;
+  group_color?: string | null;
+  tname?: string | null;
   title: string;
   view_at: string;
   view_at_shanghai: string | null;
@@ -465,9 +590,33 @@ export interface HistorySummary {
   distinct_ups_watched: number;
   distinct_videos: number;
   watch_seconds_est: number;
+  avg_watch_seconds?: number | null;
+  avg_completion_pct?: number | null;
+  finished_count?: number;
   samples: { valid: number; bound: number; unknown: number };
-  top_watched: Array<{ mid: number; uname: string | null; name_source: string | null; views: number }>;
-  daily_counts: Array<{ day: string; views: number | null; covered: boolean }>;
+  top_watched: Array<{ mid: number; uname: string | null; name_source: string | null; views: number; seconds?: number }>;
+  top5_share?: number;
+  daily_counts: Array<{ day: string; views: number | null; seconds?: number | null; covered: boolean }>;
+  hourly?: number[];
+  hourly_seconds?: number[];
+  weekday?: Array<{ label: string; value: number }>;
+  dayparts?: DaypartPoint[];
+  heatmap?: { hours: number; days: HeatmapDay[] };
+  by_group?: GroupPrefPoint[];
+  by_group_primary?: GroupPrefPoint[];
+  duration_buckets?: { buckets: BucketPoint[]; unknown: number };
+  completion_buckets?: { buckets: BucketPoint[]; unknown: number };
+  duration_completion?: DurationCompletionPoint[];
+  video_age_buckets?: VideoAgeBuckets;
+  tname_top?: Array<{ name: string; views: number }>;
+  tname_coverage?: { matched: number; total: number };
+  followed_split?: FollowedSplit;
+  unfollowed_top_ups?: UnfollowedUpPoint[];
+  top_tags?: TagWatchPoint[];
+  up_scatter?: UpScatterPoint[];
+  rewatched_videos?: RewatchedVideoPoint[];
+  insights?: WatchInsights;
+  previous?: RangeStats["previous"];
   never_watched_count: number;
   coverage: CoverageInfo;
   period: RangeStats["period"];
@@ -480,6 +629,8 @@ export const weeklyApi = {
     api<WeekInfo>("/weekly-report/week", { query: { date } }),
   stats: (start: string, end: string) =>
     api<RangeStats>("/weekly-report/stats", { query: { start, end } }),
+  trends: (date?: string, weeks = 8) =>
+    api<MultiWeekTrends>("/weekly-report/trends", { query: { date, weeks } }),
   archives: () => api<{ weeks: Array<WeeklyReportMeta> }>("/weekly-report/archives"),
   generate: (weekStart: string, save: boolean) =>
     api<{ saved: boolean; report: WeeklyReportDetail }>("/weekly-report/generate", {
@@ -495,11 +646,19 @@ export const weeklyApi = {
 };
 
 export const historyApi = {
-  summary: (params?: { start?: string; end?: string; group_id?: number; up_mid?: number; limit?: number }) =>
+  summary: (params?: {
+    start?: string;
+    end?: string;
+    days?: number;
+    group_id?: number;
+    up_mid?: number;
+    limit?: number;
+  }) =>
     api<HistorySummary>("/history/summary", {
       query: {
         start: params?.start,
         end: params?.end,
+        days: params?.days,
         group_id: params?.group_id,
         up_mid: params?.up_mid,
         limit: params?.limit,
@@ -514,6 +673,8 @@ export const historyApi = {
     start?: string;
     end?: string;
     hour?: number;
+    completion?: string;
+    followed?: string;
   }) => api<Paged<HistoryItem>>("/history", { query: { ...params, page_size: params.page_size ?? 50 } }),
 };
 
