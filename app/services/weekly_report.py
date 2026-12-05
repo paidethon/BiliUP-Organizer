@@ -78,6 +78,8 @@ def build_week_snapshot(db: Session, week_start: date, now: datetime | None = No
         extras=True,
         now=now or datetime.now(UTC),
     )
+    payload["total_ups"] = db.query(UpUser).filter(UpUser.missing.is_(False)).count()
+    payload["groups"] = db.query(GroupLocal).count()
     payload["lists"] = _reminder_lists(db, now or datetime.now(UTC))
     payload["metrics_note"] = (
         "观看时长为按记录进度估算（有效进度与对应时长折算），非精确实际播放时长；"
@@ -265,8 +267,10 @@ def archive_summary(db: Session) -> dict:
         seen.add(r.period_start)
         items.append(
             {
+                "id": r.id,
                 "period_start": r.period_start,
                 "period_end_exclusive": r.period_end_exclusive,
+                "revision": r.revision,
                 "latest_revision": r.revision,
                 "generated_at_shanghai": shanghai_iso(r.generated_at),
                 "status": r.status,

@@ -15,6 +15,24 @@ function csrfToken(): string {
   return match ? decodeURIComponent(match[1]) : "";
 }
 
+function parseErrorPayload(payload: unknown, status: number): ApiError {
+  if (payload && typeof payload === "object") {
+    const err = (payload as { error?: { code?: string; message?: string } }).error;
+    if (err?.message) {
+      return new ApiError(err.code ?? "unknown", err.message, status);
+    }
+    const detail = (payload as { detail?: unknown }).detail;
+    if (typeof detail === "string" && detail) {
+      return new ApiError("http_error", detail, status);
+    }
+    if (Array.isArray(detail) && detail.length > 0) {
+      const first = detail[0] as { msg?: string };
+      if (first?.msg) return new ApiError("validation_error", first.msg, status);
+    }
+  }
+  return new ApiError("unknown", `HTTP ${status}`, status);
+}
+
 export async function api<T = unknown>(
   path: string,
   options: { method?: string; body?: unknown; query?: Record<string, string | number | undefined> } = {},
@@ -36,8 +54,32 @@ export async function api<T = unknown>(
   const contentType = res.headers.get("content-type") ?? "";
   const payload = contentType.includes("application/json") ? await res.json() : await res.text();
   if (!res.ok) {
-    const err = (payload as { error?: { code?: string; message?: string } })?.error;
-    throw new ApiError(err?.code ?? "unknown", err?.message ?? `HTTP ${res.status}`, res.status);
+    if (
+      res.status === 401 &&
+      !path.startsWith("/auth/me") &&
+      !path.startsWith("/auth/login") &&
+      !path.startsWith("/auth/status")
+    ) {
+      window.dispatchEvent(new CustomEvent("biliup:unauthorized"));
+    }
+    throw parseErrorPayload(payload, res.status);
+  }
+  return payload as T;
+}
+
+export async function apiFormData<T = unknown>(path: string, formData: FormData): Promise<T> {
+  const url = new URL(`/api/v1${path}`, window.location.origin);
+  const res = await fetch(url.toString(), {
+    method: "POST",
+    headers: { "X-CSRF-Token": csrfToken() },
+    credentials: "same-origin",
+    body: formData,
+  });
+  const contentType = res.headers.get("content-type") ?? "";
+  const payload = contentType.includes("application/json") ? await res.json() : await res.text();
+  if (!res.ok) {
+    if (res.status === 401) window.dispatchEvent(new CustomEvent("biliup:unauthorized"));
+    throw parseErrorPayload(payload, res.status);
   }
   return payload as T;
 }
@@ -172,6 +214,56 @@ export interface SyncRun {
   error: string | null;
 }
 
+export interface NativeGroupMapItem {
+  bili_tag_id: number;
+  bili_tag_name: string;
+  local_group_id: number | null;
+  synced_at: string | null;
+}
+
+export interface FeedItem {
+  id: number;
+  name: string;
+  token: string;
+  group_id: number | null;
+  group_name?: string | null;
+  max_items: number;
+  created_at: string;
+}
+
+export interface BackupItem {
+  id: number;
+  filename: string;
+  size_bytes: number;
+  kind: string;
+  note: string;
+  created_at: string;
+}
+
+export interface AuditItem {
+  id: number;
+  at: string;
+  actor: string;
+  action: string;
+  entity_type: string | null;
+  entity_id: string | null;
+  detail_json: string | null;
+}
+
+export interface StatsSummary {
+  total_ups: number;
+  grouped_ups: number;
+  ungrouped_ups: number;
+  missing_ups: number;
+  stale_ups: number;
+  groups: number;
+  open_reminders: number;
+  pending_suggestions: number;
+  videos_tracked: number;
+  last_sync: string | null;
+  login_status: string;
+}
+
 export interface NativePlan {
   mode: string;
   dry_run: boolean;
@@ -272,6 +364,112 @@ export interface HeatmapDay {
   hours: Array<{ views: number | null; seconds: number | null }>;
 }
 
+export interface DaypartPoint {
+  key: string;
+  label: string;
+  views: number;
+  seconds: number;
+  share: number;
+}
+
+export interface DurationCompletionPoint {
+  label: string;
+  views: number;
+  seconds: number;
+  avg_completion_pct: number | null;
+}
+
+export interface VideoAgeBuckets {
+  buckets: BucketPoint[];
+  matched: number;
+  total: number;
+  fresh_7d_ratio: number | null;
+}
+
+export interface FollowedSplit {
+  followed_views: number;
+  followed_seconds: number;
+  followed_ups: number;
+  unfollowed_views: number;
+  unfollowed_seconds: number;
+  unfollowed_ups: number;
+  followed_share: number;
+  daily: Array<{
+    date: string;
+    followed_views: number | null;
+    unfollowed_views: number | null;
+    covered: boolean;
+  }>;
+}
+
+export interface UnfollowedUpPoint {
+  mid: number;
+  uname: string | null;
+  views: number;
+  seconds: number;
+}
+
+export interface TagWatchPoint {
+  name: string;
+  color: string;
+  views: number;
+  seconds: number;
+  ups: number;
+}
+
+export interface UpScatterPoint {
+  mid: number;
+  uname: string;
+  group_name: string;
+  followed: boolean;
+  views: number;
+  seconds: number;
+  minutes: number;
+  avg_completion_pct: number | null;
+}
+
+export interface RewatchedVideoPoint {
+  bvid: string;
+  title: string;
+  up_mid: number | null;
+  up_uname: string | null;
+  views: number;
+  seconds: number;
+}
+
+export interface WatchInsights {
+  active_days: number;
+  covered_days: number;
+  longest_streak: number;
+  peak_day: { date: string; views: number; seconds: number } | null;
+  peak_hour: { hour: number; label: string; views: number } | null;
+  late_night_ratio: number;
+  weekday_daily_avg: number;
+  weekend_daily_avg: number;
+  followed_share: number;
+  binge_sessions: number;
+  max_session_videos: number;
+}
+
+export interface MultiWeekTrends {
+  weeks: Array<{
+    week_start: string;
+    week_end_exclusive: string;
+    label: string;
+    is_complete: boolean;
+    views: number;
+    seconds: number;
+    hours: number;
+    distinct_ups: number;
+    distinct_videos: number;
+    avg_completion_pct: number | null;
+  }>;
+  group_series: {
+    groups: string[];
+    by_group: Record<string, number[]>;
+  };
+}
+
 export interface RangeStats {
   metrics_version: string;
   timezone: string;
@@ -279,15 +477,20 @@ export interface RangeStats {
   views: number;
   watch_seconds_est: number;
   avg_watch_seconds: number | null;
+  avg_completion_pct?: number | null;
+  finished_count?: number;
   samples: { valid: number; bound: number; unknown: number };
   distinct_videos: number;
   distinct_ups: number;
   daily: DayPoint[];
   hourly: number[];
+  hourly_seconds?: number[];
   weekday: Array<{ label: string; value: number }>;
-  // extras
+  dayparts?: DaypartPoint[];
   duration_buckets?: { buckets: BucketPoint[]; unknown: number };
   completion_buckets?: { buckets: BucketPoint[]; unknown: number };
+  duration_completion?: DurationCompletionPoint[];
+  video_age_buckets?: VideoAgeBuckets;
   tname_top?: Array<{ name: string; views: number }>;
   tname_coverage?: { matched: number; total: number };
   by_group?: GroupPrefPoint[];
@@ -299,13 +502,22 @@ export interface RangeStats {
   group_coverage?: GroupCoveragePoint[];
   video_coverage?: VideoCoveragePoint[];
   explore_return?: ExploreReturnPoint[];
+  followed_split?: FollowedSplit;
+  unfollowed_top_ups?: UnfollowedUpPoint[];
+  top_tags?: TagWatchPoint[];
+  up_scatter?: UpScatterPoint[];
+  rewatched_videos?: RewatchedVideoPoint[];
+  insights?: WatchInsights;
   up_delta?: { risers: UpDeltaItem[]; fallers: UpDeltaItem[] };
   previous?: {
     period: { start: string; end_exclusive: string };
     views: number;
+    watch_seconds_est?: number;
+    avg_completion_pct?: number | null;
     distinct_videos: number;
     distinct_ups: number;
     daily: DayPoint[];
+    dayparts?: DaypartPoint[];
   };
   coverage: CoverageInfo;
   lists?: {
@@ -320,12 +532,13 @@ export interface WeeklyReportMeta {
   period_start: string | null;
   period_end_exclusive: string | null;
   revision: number;
-  is_legacy: boolean;
+  latest_revision?: number;
+  is_legacy?: boolean;
   status: string;
-  generated_at: string | null;
+  generated_at?: string | null;
   generated_at_shanghai: string | null;
-  send_status: string | null;
-  sent_at: string | null;
+  send_status?: string | null;
+  sent_at?: string | null;
   views?: number | null;
 }
 
@@ -335,6 +548,7 @@ export interface WeeklyReportDetail extends WeeklyReportMeta {
   metrics_version: string;
   data_cutoff: string | null;
   stats: Partial<RangeStats>;
+  html?: string;
   ai_text: string | null;
 }
 
@@ -359,6 +573,10 @@ export interface HistoryItem {
   bvid: string;
   up_mid: number | null;
   up_uname: string | null;
+  is_followed?: boolean;
+  group_name?: string | null;
+  group_color?: string | null;
+  tname?: string | null;
   title: string;
   view_at: string;
   view_at_shanghai: string | null;
@@ -372,9 +590,33 @@ export interface HistorySummary {
   distinct_ups_watched: number;
   distinct_videos: number;
   watch_seconds_est: number;
+  avg_watch_seconds?: number | null;
+  avg_completion_pct?: number | null;
+  finished_count?: number;
   samples: { valid: number; bound: number; unknown: number };
-  top_watched: Array<{ mid: number; uname: string | null; name_source: string | null; views: number }>;
-  daily_counts: Array<{ day: string; views: number | null; covered: boolean }>;
+  top_watched: Array<{ mid: number; uname: string | null; name_source: string | null; views: number; seconds?: number }>;
+  top5_share?: number;
+  daily_counts: Array<{ day: string; views: number | null; seconds?: number | null; covered: boolean }>;
+  hourly?: number[];
+  hourly_seconds?: number[];
+  weekday?: Array<{ label: string; value: number }>;
+  dayparts?: DaypartPoint[];
+  heatmap?: { hours: number; days: HeatmapDay[] };
+  by_group?: GroupPrefPoint[];
+  by_group_primary?: GroupPrefPoint[];
+  duration_buckets?: { buckets: BucketPoint[]; unknown: number };
+  completion_buckets?: { buckets: BucketPoint[]; unknown: number };
+  duration_completion?: DurationCompletionPoint[];
+  video_age_buckets?: VideoAgeBuckets;
+  tname_top?: Array<{ name: string; views: number }>;
+  tname_coverage?: { matched: number; total: number };
+  followed_split?: FollowedSplit;
+  unfollowed_top_ups?: UnfollowedUpPoint[];
+  top_tags?: TagWatchPoint[];
+  up_scatter?: UpScatterPoint[];
+  rewatched_videos?: RewatchedVideoPoint[];
+  insights?: WatchInsights;
+  previous?: RangeStats["previous"];
   never_watched_count: number;
   coverage: CoverageInfo;
   period: RangeStats["period"];
@@ -387,6 +629,8 @@ export const weeklyApi = {
     api<WeekInfo>("/weekly-report/week", { query: { date } }),
   stats: (start: string, end: string) =>
     api<RangeStats>("/weekly-report/stats", { query: { start, end } }),
+  trends: (date?: string, weeks = 8) =>
+    api<MultiWeekTrends>("/weekly-report/trends", { query: { date, weeks } }),
   archives: () => api<{ weeks: Array<WeeklyReportMeta> }>("/weekly-report/archives"),
   generate: (weekStart: string, save: boolean) =>
     api<{ saved: boolean; report: WeeklyReportDetail }>("/weekly-report/generate", {
@@ -402,11 +646,19 @@ export const weeklyApi = {
 };
 
 export const historyApi = {
-  summary: (params?: { start?: string; end?: string; group_id?: number; up_mid?: number; limit?: number }) =>
+  summary: (params?: {
+    start?: string;
+    end?: string;
+    days?: number;
+    group_id?: number;
+    up_mid?: number;
+    limit?: number;
+  }) =>
     api<HistorySummary>("/history/summary", {
       query: {
         start: params?.start,
         end: params?.end,
+        days: params?.days,
         group_id: params?.group_id,
         up_mid: params?.up_mid,
         limit: params?.limit,
@@ -421,6 +673,8 @@ export const historyApi = {
     start?: string;
     end?: string;
     hour?: number;
+    completion?: string;
+    followed?: string;
   }) => api<Paged<HistoryItem>>("/history", { query: { ...params, page_size: params.page_size ?? 50 } }),
 };
 
@@ -430,4 +684,27 @@ export function nativePushPlan(mode: "append" | "replace") {
 
 export function nativePushRun(mode: "append" | "replace") {
   return api<SyncRun>("/bilibili/native-groups/push-run", { method: "POST", body: { mode } });
+}
+
+export function nativeImportGroups() {
+  return api<{
+    ok: boolean;
+    imported_tags: number;
+    created_groups: number;
+    bound_groups?: number;
+    memberships_added: number;
+    complete?: boolean;
+    skipped?: string;
+  }>("/bilibili/native-groups/import", { method: "POST" });
+}
+
+export function nativeSyncRemoteTags() {
+  return api<NativeGroupMapItem[]>("/bilibili/native-groups/sync", { method: "POST" });
+}
+
+export function nativeMapGroup(biliTagId: number, localGroupId: number | null) {
+  return api<{ ok: boolean; bili_tag_id: number; local_group_id: number | null }>(
+    `/bilibili/native-groups/${biliTagId}/map`,
+    { method: "PUT", body: { local_group_id: localGroupId } },
+  );
 }

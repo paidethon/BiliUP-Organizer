@@ -1,13 +1,6 @@
-// ChartCard — the one wrapper every chart (kept + new) renders through:
-// title / unit / metric note / coverage hint, a real zoom button opening a
-// large dialog, a data-table view, CSV + PNG export, and explicit loading /
-// empty / error states. Zooming and drill-down are separate actions: clicking
-// a chart element fires onPointClick, never the dialog.
-
 import { useState, type ReactNode } from "react";
 import type { EChartsOption } from "echarts";
-import { Card } from "../ui";
-import { Modal } from "../ui";
+import { Card, Modal } from "../ui";
 import { downloadText, toCsv } from "../../lib/csv";
 import { ChartCanvas } from "./ChartCanvas";
 import { ChartDataTable, type TableColumn } from "./ChartDataTable";
@@ -15,30 +8,28 @@ import type { ChartTheme, PointClickInfo } from "./useEChart";
 
 export interface ChartCardProps {
   title: string;
-  /** 口径/单位说明, shown under the title */
   metric?: string;
-  /** 数据覆盖提示 (e.g. "已匹配 120/269 条, 其余缺少元数据") */
   coverage?: string;
-  /** 交互钻取说明 (e.g. "点击柱形查看明细") */
   hint?: string;
-  /** ECharts option factory (theme-driven) */
   optionFactory?: (theme: ChartTheme) => EChartsOption;
   loading?: boolean;
   error?: string | null;
-  /** render children instead of the canvas (custom bodies) */
   children?: ReactNode;
-  /** min canvas height inside the card */
   height?: number;
-  /** data-table columns + rows for the table view & CSV export */
   table?: { columns: TableColumn[]; rows: Array<Array<string | number | null | undefined>> };
-  /** file stem for exports */
   exportName?: string;
-  /** click handler on chart graphics (drill-down); NOT the zoom trigger */
   onPointClick?: (info: PointClickInfo) => void;
-  /** extra controls (metric switches, legends) rendered in the header */
   actions?: ReactNode;
-  /** hide the zoom button for charts that make no sense enlarged */
   noZoom?: boolean;
+}
+
+function downloadDataUrl(filename: string, dataUrl: string) {
+  const a = document.createElement("a");
+  a.href = dataUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
 }
 
 export function ChartCard(props: ChartCardProps) {
@@ -55,14 +46,14 @@ export function ChartCard(props: ChartCardProps) {
   } = props;
   const [zoomed, setZoomed] = useState(false);
   const [showTable, setShowTable] = useState(false);
-  const exportName = title.replace(/[\\/:*?"<>|\s]+/g, "-");
+  const exportName = props.exportName ?? title.replace(/[\\/:*?"<>|\s]+/g, "-");
 
   const exportCsv = () => {
     if (!props.table) return;
     downloadText(
       `${exportName}.csv`,
       toCsv(props.table.rows, props.table.columns.map((c) => c.label)),
-      "text/csv;charset=utf-8"
+      "text/csv;charset=utf-8",
     );
   };
 
@@ -84,7 +75,7 @@ export function ChartCard(props: ChartCardProps) {
         <div className="min-w-0">
           <h3 className="text-sm font-semibold">{title}</h3>
           {metric && <p className="text-xs text-slate-400 mt-0.5">{metric}</p>}
-          {coverage && <p className="text-xs text-amber-400/90 mt-0.5">⚠ {coverage}</p>}
+          {coverage && <p className="text-xs text-amber-300 mt-0.5">⚠ {coverage}</p>}
           {hint && <p className="text-xs text-slate-500 mt-0.5">{hint}</p>}
         </div>
         <div className="flex items-center gap-1.5 flex-shrink-0">
@@ -140,7 +131,7 @@ export function ChartCard(props: ChartCardProps) {
           <div className="flex flex-col gap-2">
             {(metric || coverage) && (
               <p className="text-xs text-slate-400">
-                {metric} {coverage && <span className="text-amber-400/90">⚠ {coverage}</span>}
+                {metric} {coverage && <span className="text-amber-300">⚠ {coverage}</span>}
               </p>
             )}
             <div className="flex justify-end gap-1.5">
@@ -160,7 +151,7 @@ export function ChartCard(props: ChartCardProps) {
                   onClick={() => {
                     const canvas = document.querySelector(".chart-dialog-body canvas");
                     if (canvas instanceof HTMLCanvasElement) {
-                      downloadText(`${exportName}.png`, canvas.toDataURL("image/png"), "image/png");
+                      downloadDataUrl(`${exportName}.png`, canvas.toDataURL("image/png"));
                     }
                   }}
                 >
@@ -172,7 +163,12 @@ export function ChartCard(props: ChartCardProps) {
               {children ? (
                 children
               ) : (
-                <ChartCanvas optionFactory={optionFactory ?? (() => ({}))} height={Math.max(320, Math.round(window.innerHeight * 0.55))} onPointClick={props.onPointClick} ariaLabel={`图表（放大）：${title}`} />
+                <ChartCanvas
+                  optionFactory={optionFactory ?? (() => ({}))}
+                  height={Math.max(320, Math.round(window.innerHeight * 0.55))}
+                  onPointClick={props.onPointClick}
+                  ariaLabel={`图表（放大）：${title}`}
+                />
               )}
             </div>
           </div>

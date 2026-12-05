@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../api";
+import { Button, Input } from "../components/ui";
 
 export default function Login({ needsSetup, demoMode }: { needsSetup: boolean; demoMode: boolean }) {
   const [username, setUsername] = useState("");
@@ -30,47 +31,53 @@ export default function Login({ needsSetup, demoMode }: { needsSetup: boolean; d
   return (
     <div className="min-h-screen flex items-center justify-center p-4">
       <div className="surface glow w-full max-w-sm p-8">
-        <h1 className="text-xl font-bold text-center">
-          BiliUP <span className="text-indigo-400">Organizer</span>
-        </h1>
-        <p className="text-xs text-slate-500 text-center mt-1">
-          {needsSetup ? "首次使用，创建管理员账号" : "登录以继续"}
-        </p>
+        <div className="text-center">
+          <h1 className="text-xl font-bold tracking-wide">
+            BiliUP <span className="brand-grad">Organizer</span>
+          </h1>
+          <div className="brand-rule mx-auto mt-2.5 w-12" aria-hidden="true" />
+          <p className="text-xs text-slate-400 mt-3">
+            {needsSetup ? "首次使用，请创建本地管理员账号" : "登录以继续"}
+          </p>
+        </div>
+
         <form className="mt-6 space-y-4" onSubmit={submit}>
           <label className="block text-sm">
-            <span className="text-slate-400">用户名</span>
-            <input
-              className="mt-1 w-full bg-slate-900/70 border border-slate-700 rounded-lg px-3 py-2 text-sm outline-none focus:border-indigo-400"
+            <span className="text-slate-300 text-xs font-medium">用户名</span>
+            <Input
+              className="mt-1.5 w-full py-2"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
+              autoComplete="username"
               required
             />
           </label>
           <label className="block text-sm">
-            <span className="text-slate-400">密码</span>
-            <input
+            <span className="text-slate-300 text-xs font-medium">密码</span>
+            <Input
               type="password"
-              className="mt-1 w-full bg-slate-900/70 border border-slate-700 rounded-lg px-3 py-2 text-sm outline-none focus:border-indigo-400"
+              className="mt-1.5 w-full py-2"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              autoComplete={needsSetup ? "new-password" : "current-password"}
+              minLength={needsSetup ? 8 : 1}
               required
             />
           </label>
           {error && (
-            <p className="text-xs text-red-400" role="alert">
+            <p className="text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2" role="alert">
               {error}
             </p>
           )}
-          <button
-            type="submit"
-            disabled={busy}
-            className="w-full bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white rounded-lg py-2 text-sm font-medium"
-          >
+          <Button type="submit" variant="primary" disabled={busy} className="w-full py-2">
             {busy ? "请稍候…" : needsSetup ? "创建账号" : "登录"}
-          </button>
+          </Button>
         </form>
+
         {demoMode && (
-          <p className="mt-4 text-xs text-amber-300/80 text-center">演示模式：任意用户名密码均可登录</p>
+          <p className="mt-4 text-xs text-amber-300 text-center bg-amber-500/10 border border-amber-500/20 rounded-lg py-1.5 px-2">
+            演示模式：任意用户名密码均可登录
+          </p>
         )}
       </div>
     </div>

@@ -13,6 +13,7 @@ from app.schemas import (
     GroupMergeIn,
     GroupOut,
     GroupPatchIn,
+    GroupReorderIn,
     SimilarGroupCluster,
     SimilarGroupsOut,
 )
@@ -71,6 +72,20 @@ def create_group(payload: GroupIn, admin: CurrentAdmin, db: DbSession) -> GroupO
         detail={"name": group.name},
     )
     return _out(db, group)
+
+
+@router.post("/reorder")
+def reorder_groups(payload: GroupReorderIn, admin: CurrentAdmin, db: DbSession) -> dict:
+    groups = {g.id: g for g in db.query(GroupLocal).all()}
+    updated = 0
+    for index, gid in enumerate(payload.ids):
+        g = groups.get(gid)
+        if g is not None:
+            g.sort_order = index
+            updated += 1
+    db.commit()
+    log_action(db, admin.username, "groups.reorder", detail={"count": updated})
+    return {"ok": True, "updated": updated}
 
 
 @router.patch("/{group_id}", response_model=GroupOut)

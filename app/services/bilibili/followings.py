@@ -159,6 +159,7 @@ def _store_archives(db: Session, mid: int, vlist: list[dict], tlist: dict[str, s
     and the weekly 内容分区 chart empty).
     """
     from app.models import UpUser, Video
+    from app.util import utcnow
 
     bvids = [str(arc.get("bvid") or "") for arc in vlist]
     bvids = [b for b in bvids if b]
@@ -171,6 +172,7 @@ def _store_archives(db: Session, mid: int, vlist: list[dict], tlist: dict[str, s
         title = str(arc.get("title") or "")
         tname = _archive_tname(arc, tlist)
         pubdate = _epoch_ts(arc.get("created"))
+        cover = _normalize_url(arc.get("pic"))
         length = str(arc.get("length") or "") or None
         row = existing.get(bvid)
         if row is None:
@@ -181,6 +183,7 @@ def _store_archives(db: Session, mid: int, vlist: list[dict], tlist: dict[str, s
                     title=title,
                     tname=tname,
                     pubdate=pubdate,
+                    cover=cover,
                     duration=length,
                 )
             )
@@ -189,10 +192,12 @@ def _store_archives(db: Session, mid: int, vlist: list[dict], tlist: dict[str, s
                 row.title = title or row.title
                 row.tname = tname or row.tname
                 row.pubdate = pubdate or row.pubdate
+                row.cover = cover or row.cover
                 row.duration = length or row.duration
-    if latest is not None:
-        up = db.query(UpUser).filter(UpUser.mid == mid).first()
-        if up is not None:
+    up = db.query(UpUser).filter(UpUser.mid == mid).first()
+    if up is not None:
+        up.archives_synced_at = utcnow()
+        if latest is not None:
             up.last_video_bvid = str(latest.get("bvid") or "") or up.last_video_bvid
             up.last_video_title = str(latest.get("title") or "") or up.last_video_title
             up.last_video_at = _epoch_ts(latest.get("created")) or up.last_video_at
@@ -320,11 +325,15 @@ def backfill_watched_video_details(
         seen.setdefault(str(bvid), int(up_mid or 0))
     if not seen:
         return {"filled": 0}
-    have_tname = {
-        row.bvid
-        for row in db.query(Video.bvid, Video.tname).filter(Video.bvid.in_(list(seen))).all()
-        if row.tname
-    }
+    seen_keys = list(seen)
+    have_tname: set[str] = set()
+    for start in range(0, len(seen_keys), 500):
+        chunk = seen_keys[start : start + 500]
+        have_tname.update(
+            row.bvid
+            for row in db.query(Video.bvid, Video.tname).filter(Video.bvid.in_(chunk)).all()
+            if row.tname
+        )
     todo = [bvid for bvid in seen if bvid not in have_tname][:max_videos]
     if not todo:
         return {"filled": 0}
@@ -337,6 +346,19 @@ def backfill_watched_video_details(
             try:
                 info = c.get_video_info(bvid)
             except BiliError as exc:
+                if exc.code in (-404, 62002, 62004, 62012):
+                    existing_dead = db.query(Video).filter(Video.bvid == bvid).first()
+                    if existing_dead is None:
+                        db.add(
+                            Video(
+                                bvid=bvid,
+                                up_mid=seen.get(bvid) or 0,
+                                title="[已失效稿件]",
+                                tname="失效稿件",
+                            )
+                        )
+                    elif not existing_dead.tname:
+                        existing_dead.tname = "失效稿件"
                 log.warning("video info fetch failed for %s: %s", bvid, exc)
                 continue
             if not isinstance(info, dict) or not info.get("bvid"):
@@ -345,6 +367,7 @@ def backfill_watched_video_details(
             title = str(info.get("title") or "")
             tname = str(info.get("tname") or "") or VIDEO_ZONES.get(str(info.get("tid") or "")) or None
             pubdate = _epoch_ts(info.get("pubdate"))
+            cover = _normalize_url(info.get("pic"))
             duration = _seconds_to_length(info.get("duration"))
             up_mid = _as_int(owner.get("mid")) or seen.get(bvid) or 0
             row = db.query(Video).filter(Video.bvid == bvid).first()
@@ -356,6 +379,7 @@ def backfill_watched_video_details(
                         title=title,
                         tname=tname,
                         pubdate=pubdate,
+                        cover=cover,
                         duration=duration,
                     )
                 )
@@ -363,6 +387,7 @@ def backfill_watched_video_details(
                 row.title = title or row.title
                 row.tname = tname or row.tname
                 row.pubdate = pubdate or row.pubdate
+                row.cover = cover or row.cover
                 row.duration = duration or row.duration
             filled += 1
         db.commit()
@@ -370,6 +395,17 @@ def backfill_watched_video_details(
         if own:
             c.close()
     return {"filled": filled}
+
+
+def _normalize_url(value: Any) -> str | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if text.startswith("//"):
+        return f"https:{text}"
+    if text.startswith("http://"):
+        return f"https://{text[len('http://') :]}"
+    return text
 
 
 def _seconds_to_length(value: Any) -> str | None:

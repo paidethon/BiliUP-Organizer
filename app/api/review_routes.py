@@ -103,7 +103,7 @@ def decide(payload: ReviewDecideIn, admin: CurrentAdmin, db: DbSession) -> dict:
         raise bad_request("decision must be accept, reject or unclassifiable")
     rows = (
         db.query(AiSuggestion)
-        .filter(AiSuggestion.id.in_(payload.ids), AiSuggestion.status == "pending")
+        .filter(AiSuggestion.id.in_(payload.ids), AiSuggestion.status.in_(("pending", "unclassifiable")))
         .all()
     )
     applied = 0
@@ -112,18 +112,33 @@ def decide(payload: ReviewDecideIn, admin: CurrentAdmin, db: DbSession) -> dict:
         up = db.query(UpUser).filter(UpUser.mid == s.up_mid).first()
         if payload.decision == "accept":
             s.status = "accepted"
-            group = db.get(GroupLocal, s.suggested_group_id) if s.suggested_group_id else None
-            if group is None and s.suggested_group_name:
-                # the suggested name is the contract; creation stays allowed
-                # even when the classifier was not allowed to create groups
-                group, _created = taxonomy.ensure_group(db, s.suggested_group_name, allow_create=True)
+            group: GroupLocal | None = None
+            if payload.override_group_id is not None:
+                group = db.get(GroupLocal, payload.override_group_id)
+                if group is None:
+                    raise bad_request(f"override group {payload.override_group_id} not found")
+            elif payload.override_group_name:
+                group, _ = taxonomy.ensure_group(db, payload.override_group_name.strip(), allow_create=True)
+            else:
+                group = db.get(GroupLocal, s.suggested_group_id) if s.suggested_group_id else None
+                if group is None and s.suggested_group_name:
+                    # the suggested name is the contract; creation stays allowed
+                    # even when the classifier was not allowed to create groups
+                    group, _created = taxonomy.ensure_group(db, s.suggested_group_name, allow_create=True)
             if group is not None and up is not None:
+                s.suggested_group_id = group.id
+                s.suggested_group_name = group.name
+                memberships.clear_memberships(db, up)
                 up.group_id = group.id  # primary
                 memberships.add_membership(db, up, group.id)
-                try:
-                    tags = [str(t) for t in json.loads(s.suggested_tags or "[]")]
-                except json.JSONDecodeError:
-                    tags = []
+                if payload.override_tags is not None:
+                    tags = [str(t).strip()[:32] for t in payload.override_tags if str(t).strip()]
+                    s.suggested_tags = json.dumps(tags, ensure_ascii=False)
+                else:
+                    try:
+                        tags = [str(t) for t in json.loads(s.suggested_tags or "[]")]
+                    except json.JSONDecodeError:
+                        tags = []
                 # duration groups materialize as memberships below, not tags
                 content_tags = [t for t in tags if t not in DURATION_GROUPS]
                 if content_tags:

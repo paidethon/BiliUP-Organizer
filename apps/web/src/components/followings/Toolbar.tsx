@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { Group } from "../../api";
+import type { Group, Tag } from "../../api";
 import { Select } from "../ui";
 import type { DisplayMode, PageSizeValue } from "./useFollowingsUrl";
 
@@ -21,6 +21,9 @@ export interface FollowingsToolbarProps {
   status: string;
   onStatusChange: (value: string) => void;
   statuses: StatusLabelCount[];
+  tagId: string;
+  onTagIdChange: (value: string) => void;
+  tags: Tag[];
   sort: SortValue;
   onSortChange: (value: SortValue) => void;
   order: "asc" | "desc";
@@ -30,12 +33,13 @@ export interface FollowingsToolbarProps {
   pageSize: PageSizeValue;
   onPageSizeChange: (size: PageSizeValue) => void;
   groups: Group[];
+  onResetFilters?: () => void;
 }
 
 const FLAGS: { value: FlagValue; label: string; title: string }[] = [
   { value: "", label: "全部", title: "所有状态" },
-  { value: "stale", label: "断更", title: "30 天未投稿" },
-  { value: "unwatched", label: "长期未看", title: "14 天以上未观看" },
+  { value: "stale", label: "断更", title: "长期未投稿（遵循设置中的断更天数阈值）" },
+  { value: "unwatched", label: "长期未看", title: "长期未观看（遵循设置中的未看天数阈值）" },
   { value: "never", label: "从未观看", title: "关注后累计观看为 0" },
   { value: "missing", label: "已取关", title: "B 站侧已取消关注" },
   { value: "important", label: "重要", title: "位于标记为重要的分组" },
@@ -70,8 +74,8 @@ function Chip({
       onClick={onClick}
       className={`px-3 py-1 rounded-full text-xs border transition-colors ${
         selected
-          ? "btn-grad text-white border-transparent shadow-sm"
-          : "bg-slate-800/50 border-slate-700 text-slate-300 hover:text-white hover:border-slate-500"
+          ? "btn-grad text-white border-transparent shadow-sm font-medium"
+          : "bg-slate-800/50 border-slate-700/80 text-slate-300 hover:text-white hover:border-slate-500"
       }`}
     >
       {children}
@@ -92,16 +96,30 @@ function FilterRow({ label, ariaLabel, children }: { label: string; ariaLabel: s
 
 export function FollowingsToolbar(props: FollowingsToolbarProps) {
   const activeSort = SORTS.find((s) => s.value === props.sort);
+  const hasFilters = Boolean(props.q || props.groupId || props.flag || props.status || props.tagId);
+  const activeTag = props.tags.find((t) => String(t.id) === props.tagId);
+
   return (
     <div className="surface glow p-4 space-y-3" role="search" aria-label="关注筛选">
-      <input
-        type="search"
-        value={props.q}
-        onChange={(e) => props.onQChange(e.target.value)}
-        placeholder="搜索 UP 主或签名…"
-        aria-label="搜索 UP 主"
-        className="w-full bg-slate-900/70 border border-slate-700 rounded-[var(--lumi-radius-sm)] px-3 py-2 text-sm outline-none focus:border-indigo-400"
-      />
+      <div className="flex items-center gap-2">
+        <input
+          type="search"
+          value={props.q}
+          onChange={(e) => props.onQChange(e.target.value)}
+          placeholder="搜索 UP 主昵称或签名…"
+          aria-label="搜索 UP 主"
+          className="flex-1 bg-slate-900/75 border border-slate-700/80 rounded-[var(--lumi-radius-sm)] px-3 py-2 text-sm outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20"
+        />
+        {hasFilters && props.onResetFilters && (
+          <button
+            type="button"
+            onClick={props.onResetFilters}
+            className="px-3 py-2 rounded-[var(--lumi-radius-sm)] text-xs border border-slate-700 text-slate-300 hover:text-white hover:bg-white/5 shrink-0"
+          >
+            重置筛选
+          </button>
+        )}
+      </div>
 
       <FilterRow label="显示" ariaLabel="显示模式">
         <Chip selected={props.mode === "paged"} onClick={() => props.onModeChange("paged")} title="服务器分页浏览">
@@ -174,6 +192,24 @@ export function FollowingsToolbar(props: FollowingsToolbarProps) {
         </FilterRow>
       )}
 
+      {props.tags.length > 0 && (
+        <FilterRow label="标签" ariaLabel="标签筛选">
+          <Chip selected={props.tagId === ""} onClick={() => props.onTagIdChange("")}>
+            全部标签
+          </Chip>
+          {props.tags.slice(0, 18).map((t) => (
+            <Chip
+              key={t.id}
+              selected={props.tagId === String(t.id)}
+              onClick={() => props.onTagIdChange(props.tagId === String(t.id) ? "" : String(t.id))}
+              title={`共 ${t.up_count} 个 UP`}
+            >
+              #{t.name}
+            </Chip>
+          ))}
+        </FilterRow>
+      )}
+
       <FilterRow label="排序" ariaLabel="排序筛选">
         {SORTS.map((s) => {
           const active = props.sort === s.value;
@@ -196,12 +232,13 @@ export function FollowingsToolbar(props: FollowingsToolbarProps) {
         })}
       </FilterRow>
 
-      <p className="text-xs text-slate-600" aria-live="polite">
+      <p className="text-xs text-slate-500" aria-live="polite">
         当前：{props.mode === "all" ? "全部模式" : `分页 · 每页 ${props.pageSize} 条`} · {activeSort?.label}{" "}
         {props.order === "desc" ? "降序" : "升序"}
         {props.groupId === "none" ? " · 未分组" : ""}
         {props.flag ? ` · ${FLAGS.find((f) => f.value === props.flag)?.label}` : ""}
         {props.status ? ` · 状态标签 ${props.status}` : ""}
+        {activeTag ? ` · 标签 #${activeTag.name}` : ""}
       </p>
     </div>
   );

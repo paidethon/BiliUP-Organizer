@@ -35,8 +35,10 @@ async def lifespan(app: FastAPI):  # noqa: ANN201
 
         seed(get_session_factory()())
     from app.services.classification_jobs import recover_interrupted_jobs
+    from app.services.sync import recover_interrupted_sync_runs
 
     recover_interrupted_jobs()
+    recover_interrupted_sync_runs()
     from app.scheduler import start_scheduler
 
     start_scheduler()

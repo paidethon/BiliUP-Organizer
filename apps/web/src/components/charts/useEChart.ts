@@ -1,6 +1,4 @@
-// Lazy ECharts integration: echarts/core + only the charts/components in use
-// are dynamically imported, so the main bundle stays small. The hook handles
-// theme token refresh, container resize, reduced motion and disposal.
+// Lazy ECharts integration with CSS token support and smooth in-place updates.
 
 import { useEffect, useRef, type RefObject } from "react";
 import type { EChartsOption } from "echarts";
@@ -29,14 +27,17 @@ async function loadECharts(): Promise<EChartsModule> {
         charts.BarChart,
         charts.LineChart,
         charts.HeatmapChart,
+        charts.PieChart,
+        charts.RadarChart,
+        charts.ScatterChart,
         components.GridComponent,
         components.TooltipComponent,
         components.LegendComponent,
         components.DataZoomComponent,
         components.TitleComponent,
         components.MarkLineComponent,
-        // without the renderer registration every init() throws
-        // "painterCtors[rendererType] is not a constructor"
+        components.VisualMapComponent,
+        components.RadarComponent,
         renderers.CanvasRenderer,
       ]);
       return core;
@@ -73,25 +74,20 @@ export function readChartTheme(): ChartTheme {
 export function baseTooltip(theme: ChartTheme) {
   return {
     trigger: "axis" as const,
-    backgroundColor: "rgba(13,13,18,0.94)",
-    borderColor: cssVar("--lumi-border", "#232330"),
-    textStyle: { color: theme.text, fontSize: 12 },
+    backgroundColor: cssVar("--chart-tooltip-bg", "rgba(14, 16, 23, 0.95)"),
+    borderColor: cssVar("--chart-tooltip-border", cssVar("--lumi-border", "#232330")),
+    textStyle: { color: cssVar("--chart-tooltip-text", theme.text), fontSize: 12 },
     confine: true,
   };
 }
 
-/**
- * Mounts an ECharts instance into the returned ref. The option factory is
- * re-invoked whenever `deps` change OR the theme attribute flips, so colors
- * always come from the live CSS tokens. `onPointClick` is bridged by ref so
- * re-renders never re-init the chart.
- */
 export function useEChart(
   containerRef: RefObject<HTMLDivElement | null>,
   optionFactory: (theme: ChartTheme) => EChartsOption,
   deps: unknown[],
-  onPointClick?: (info: PointClickInfo) => void
+  onPointClick?: (info: PointClickInfo) => void,
 ): void {
+  const chartRef = useRef<EChartsInstance | null>(null);
   const optionRef = useRef(optionFactory);
   optionRef.current = optionFactory;
   const clickRef = useRef(onPointClick);
@@ -99,13 +95,13 @@ export function useEChart(
 
   useEffect(() => {
     let disposed = false;
-    let chart: EChartsInstance | null = null;
     let resizeObserver: ResizeObserver | null = null;
     let themeObserver: MutationObserver | null = null;
 
     loadECharts().then((echarts) => {
       if (disposed || !containerRef.current) return;
-      chart = echarts.init(containerRef.current);
+      const chart = echarts.init(containerRef.current);
+      chartRef.current = chart;
       chart.setOption(optionRef.current(readChartTheme()));
       chart.on("click", (params: { seriesIndex?: number; dataIndex?: number; name?: string; value?: unknown }) => {
         clickRef.current?.({
@@ -115,11 +111,10 @@ export function useEChart(
           value: params.value,
         });
       });
-      resizeObserver = new ResizeObserver(() => chart?.resize());
+      resizeObserver = new ResizeObserver(() => chart.resize());
       resizeObserver.observe(containerRef.current);
-      // re-render on dark/light switch (tokens are CSS vars)
       themeObserver = new MutationObserver(() => {
-        chart?.setOption(optionRef.current(readChartTheme()), { notMerge: true });
+        chart.setOption(optionRef.current(readChartTheme()), { notMerge: true });
       });
       themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     });
@@ -128,9 +123,15 @@ export function useEChart(
       disposed = true;
       resizeObserver?.disconnect();
       themeObserver?.disconnect();
-      chart?.dispose();
-      chart = null;
+      chartRef.current?.dispose();
+      chartRef.current = null;
     };
+  }, [containerRef]);
+
+  useEffect(() => {
+    if (chartRef.current) {
+      chartRef.current.setOption(optionRef.current(readChartTheme()), { notMerge: true });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, containerRef]);
+  }, [...deps]);
 }

@@ -58,7 +58,7 @@ def _candidates(explicit: str | None) -> list[str]:
     unique: list[str] = []
     for url in out:
         url = url.rstrip("/")
-        if url and url not in seen and not url.startswith("https://"):
+        if url and url not in seen and url.startswith(("http://", "https://")):
             seen.add(url)
             unique.append(url)
     return unique[:10]

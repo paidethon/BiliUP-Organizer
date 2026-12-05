@@ -1,4 +1,11 @@
-import { useEffect, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
+import {
+  useEffect,
+  useRef,
+  type ButtonHTMLAttributes,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type SelectHTMLAttributes,
+} from "react";
 
 export function Button({
   variant = "primary",
@@ -6,14 +13,14 @@ export function Button({
   ...rest
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "ghost" | "danger" | "subtle" }) {
   const styles: Record<string, string> = {
-    primary: "btn-grad text-white hover:brightness-110",
-    ghost: "bg-transparent hover:bg-white/5 text-slate-200 border border-slate-700",
-    subtle: "bg-slate-800 hover:bg-slate-700 text-slate-200",
-    danger: "bg-red-500/90 hover:bg-red-500 text-white",
+    primary: "btn-grad text-white font-medium hover:brightness-110",
+    ghost: "bg-transparent hover:bg-white/5 text-slate-200 border border-slate-700/80",
+    subtle: "bg-slate-800/90 hover:bg-slate-700 text-slate-200 border border-slate-700/50",
+    danger: "bg-red-500/90 hover:bg-red-500 text-white font-medium shadow-sm",
   };
   return (
     <button
-      className={`px-3 py-1.5 rounded-[var(--lumi-radius-sm)] text-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${styles[variant]} ${className}`}
+      className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-[var(--lumi-radius-sm)] text-sm transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 disabled:opacity-50 disabled:cursor-not-allowed ${styles[variant]} ${className}`}
       {...rest}
     />
   );
@@ -22,7 +29,7 @@ export function Button({
 export function Input({ className = "", ...rest }: InputHTMLAttributes<HTMLInputElement>) {
   return (
     <input
-      className={`bg-slate-900/70 border border-slate-700 rounded-[var(--lumi-radius-sm)] px-3 py-1.5 text-sm outline-none focus:border-indigo-400 ${className}`}
+      className={`bg-slate-900/75 border border-slate-700/80 rounded-[var(--lumi-radius-sm)] px-3 py-1.5 text-sm outline-none transition-colors focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20 placeholder:text-slate-500 ${className}`}
       {...rest}
     />
   );
@@ -31,7 +38,7 @@ export function Input({ className = "", ...rest }: InputHTMLAttributes<HTMLInput
 export function Select({ className = "", children, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
     <select
-      className={`bg-slate-900/70 border border-slate-700 rounded-[var(--lumi-radius-sm)] px-2 py-1.5 text-sm outline-none focus:border-indigo-400 ${className}`}
+      className={`bg-slate-900/75 border border-slate-700/80 rounded-[var(--lumi-radius-sm)] px-2.5 py-1.5 text-sm outline-none transition-colors focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20 ${className}`}
       {...rest}
     >
       {children}
@@ -40,40 +47,47 @@ export function Select({ className = "", children, ...rest }: SelectHTMLAttribut
 }
 
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <div className={`surface p-4 ${className}`}>{children}</div>;
+  return <div className={`surface p-4 md:p-5 ${className}`}>{children}</div>;
 }
 
-export function Badge({ tone = "info", children }: { tone?: "info" | "ok" | "warn" | "danger"; children: ReactNode }) {
+export function Badge({
+  tone = "info",
+  children,
+}: {
+  tone?: "info" | "ok" | "warn" | "danger";
+  children: ReactNode;
+}) {
   const tones: Record<string, string> = {
-    info: "bg-indigo-500/15 text-indigo-300",
-    ok: "bg-emerald-500/15 text-emerald-300",
-    warn: "bg-amber-500/15 text-amber-300",
-    danger: "bg-red-500/15 text-red-300",
+    info: "bg-indigo-500/15 text-indigo-300 border border-indigo-500/20",
+    ok: "bg-emerald-500/15 text-emerald-300 border border-emerald-500/20",
+    warn: "bg-amber-500/15 text-amber-300 border border-amber-500/20",
+    danger: "bg-red-500/15 text-red-300 border border-red-500/20",
   };
-  return <span className={`px-2 py-0.5 rounded-full text-xs ${tones[tone]}`}>{children}</span>;
+  return <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${tones[tone]}`}>{children}</span>;
 }
 
 export function Spinner({ label = "加载中…" }: { label?: string }) {
   return (
-    <div className="flex items-center gap-2 text-slate-400 text-sm py-8 justify-center" role="status">
+    <div className="flex items-center gap-2.5 text-slate-400 text-sm py-10 justify-center" role="status">
       <span className="h-4 w-4 rounded-full border-2 border-indigo-400 border-t-transparent animate-spin" />
       {label}
     </div>
   );
 }
 
-export function EmptyState({ title, hint }: { title: string; hint?: string }) {
+export function EmptyState({ title, hint, action }: { title: string; hint?: string; action?: ReactNode }) {
   return (
-    <div className="text-center py-12 text-slate-500">
-      <p className="text-sm">{title}</p>
-      {hint && <p className="text-xs mt-1">{hint}</p>}
+    <div className="text-center py-12 px-4 text-slate-500">
+      <p className="text-sm font-medium text-slate-300">{title}</p>
+      {hint && <p className="text-xs text-slate-500 mt-1.5 max-w-md mx-auto leading-relaxed">{hint}</p>}
+      {action && <div className="mt-4 flex justify-center">{action}</div>}
     </div>
   );
 }
 
 export function ErrorState({ message }: { message: string }) {
   return (
-    <div className="text-center py-12 text-red-400 text-sm" role="alert">
+    <div className="surface border-red-500/30 bg-red-500/10 text-center py-8 px-4 text-red-300 text-sm" role="alert">
       出错了：{message}
     </div>
   );
@@ -99,7 +113,6 @@ export function Modal({
     if (!open) return;
     restoreRef.current = document.activeElement as HTMLElement | null;
     const panel = panelRef.current;
-    // focus the panel itself so Tab cycles inside regardless of content
     panel?.focus();
     const previouslyFocused = restoreRef.current;
     const onKey = (e: KeyboardEvent) => {
@@ -110,7 +123,7 @@ export function Modal({
       }
       if (e.key !== "Tab" || !panel) return;
       const focusable = panel.querySelectorAll<HTMLElement>(
-        'a[href], button:not([disabled]), textarea, input, select, [tabindex]:not([tabindex="-1"])'
+        'a[href], button:not([disabled]), textarea, input, select, [tabindex]:not([tabindex="-1"])',
       );
       if (focusable.length === 0) return;
       const first = focusable[0];
@@ -132,7 +145,10 @@ export function Modal({
 
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-4" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-[2px] p-3 sm:p-4"
+      onClick={onClose}
+    >
       <div
         ref={panelRef}
         tabIndex={-1}
@@ -142,13 +158,18 @@ export function Modal({
         aria-modal="true"
         aria-label={title}
       >
-        <div className="flex items-center justify-between px-4 py-3 border-b border-slate-700/60 sticky top-0 bg-[var(--lumi-surface,#141824)] z-10">
-          <h2 className="text-sm font-semibold">{title}</h2>
-          <button onClick={onClose} className="text-slate-400 hover:text-white px-2 py-1" aria-label="关闭">
+        <div className="flex items-center justify-between px-4 py-3.5 border-b border-slate-700/60 sticky top-0 bg-[var(--lumi-surface)] z-10">
+          <h2 className="text-sm font-semibold tracking-wide">{title}</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-slate-400 hover:text-white rounded-lg px-2 py-1 transition-colors"
+            aria-label="关闭"
+          >
             ✕
           </button>
         </div>
-        <div className="p-4">{children}</div>
+        <div className="p-4 md:p-5">{children}</div>
       </div>
     </div>
   );

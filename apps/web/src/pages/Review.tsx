@@ -95,7 +95,8 @@ export default function Review() {
   });
   const queue = asPaged(queueQuery.data, page);
   const items = queue.items;
-  const hasMore = items.length === queue.page_size;
+  const totalPages = Math.max(1, Math.ceil(queue.total / queue.page_size));
+  const hasMore = page < totalPages;
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ["review"] });
@@ -137,19 +138,15 @@ export default function Review() {
 
   const editAcceptMutation = useMutation({
     mutationFn: async (vars: { suggestion: Suggestion; groupId: number | null; tags: string[] }) => {
-      await api("/review/decide", { method: "POST", body: { ids: [vars.suggestion.id], decision: "accept" } });
-      if (vars.groupId != null) {
-        await api("/followings/bulk", {
-          method: "POST",
-          body: { mids: [vars.suggestion.up_mid], action: "set_group", params: { group_id: vars.groupId } },
-        });
-      }
-      if (vars.tags.length > 0) {
-        await api("/followings/bulk", {
-          method: "POST",
-          body: { mids: [vars.suggestion.up_mid], action: "add_tags", params: { tags: vars.tags } },
-        });
-      }
+      await api("/review/decide", {
+        method: "POST",
+        body: {
+          ids: [vars.suggestion.id],
+          decision: "accept",
+          override_group_id: vars.groupId ?? undefined,
+          override_tags: vars.tags,
+        },
+      });
     },
     onSuccess: () => {
       setNotice({ tone: "ok", text: "已按修改通过建议" });
@@ -159,7 +156,7 @@ export default function Review() {
   });
 
   const status = statusQuery.data;
-  const actionable = tab === "pending";
+  const actionable = tab === "pending" || tab === "unclassifiable";
   const pending = runMutation.isPending || decideMutation.isPending || editAcceptMutation.isPending;
 
   function toggle(id: number) {
@@ -172,7 +169,7 @@ export default function Review() {
   }
 
   function toggleAll() {
-    const selectable = items.filter((s) => s.status === "pending");
+    const selectable = items.filter((s) => s.status === "pending" || s.status === "unclassifiable");
     setSelected((prev) => {
       const allChecked = selectable.length > 0 && selectable.every((s) => prev.has(s.id));
       return allChecked ? new Set<number>() : new Set(selectable.map((s) => s.id));
@@ -365,8 +362,8 @@ export default function Review() {
             onEditAccept={(s, groupId, tags) => editAcceptMutation.mutate({ suggestion: s, groupId, tags })}
           />
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>
-              共 {queue.total} 条 · 第 {page} 页 · 每页 {PAGE_SIZE} 条
+            <span className="tabular-nums">
+              共 {queue.total} 条 · 第 {page} / {totalPages} 页 · 每页 {PAGE_SIZE} 条
             </span>
             <div className="flex gap-2">
               <button

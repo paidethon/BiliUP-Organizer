@@ -28,7 +28,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlparse
 
@@ -151,7 +151,7 @@ def duration_groups_for_bucket(bucket: dict[str, Any] | None) -> list[str]:
 def duration_groups_for(db: Session, mid: int) -> list[str]:
     """Single-UP variant used at accept time so approval enforces the same
     duration rule against current data, not stale suggestions."""
-    bucket = _video_data(db, [mid], datetime.now()).get(mid)
+    bucket = _video_data(db, [mid], datetime.now(UTC).replace(tzinfo=None)).get(mid)
     return duration_groups_for_bucket(bucket)
 
 
@@ -198,7 +198,7 @@ def _relative_time(pubdate: str | None, now: datetime) -> str | None:
         return f"{int(seconds // 3600)}小时前"
     days = seconds / 86400
     if days < 30:
-        return f"{int(days)}天前"
+        return f"{max(1, round(days))}天前"
     if days < 365:
         return f"{int(days // 30)}个月前"
     return f"{int(days // 365)}年前"
@@ -340,9 +340,25 @@ def _parse_items(content: str) -> list[dict[str, Any]]:
     return flat
 
 
-def _chat(base_url: str, api_key: str, model: str, prompt: str, system: str | None = None) -> str:
+_UNSUPPORTED_THINKING_PROVIDERS: set[str] = set()
+
+
+def _chat(
+    base_url: str,
+    api_key: str,
+    model: str,
+    prompt: str,
+    system: str | None = None,
+    *,
+    use_lock: bool = True,
+) -> str:
+    from contextlib import nullcontext
+
+    clean_base = base_url.rstrip("/")
+    provider_key = f"{clean_base}|{model}"
+    guard = _CHAT_LOCK if use_lock else nullcontext()
     last_exc: Exception | None = None
-    with _CHAT_LOCK:  # one conversation at a time keeps provider cache hits high
+    with guard:  # one conversation at a time keeps provider cache hits high for batch jobs
         for _attempt in range(2):
             try:
                 payload: dict[str, Any] = {
@@ -353,18 +369,19 @@ def _chat(base_url: str, api_key: str, model: str, prompt: str, system: str | No
                         {"role": "user", "content": prompt},
                     ],
                 }
-                payload.update(_EXTRA_BODY)
+                if provider_key not in _UNSUPPORTED_THINKING_PROVIDERS:
+                    payload.update(_EXTRA_BODY)
                 resp = httpx.post(
-                    base_url.rstrip("/") + "/chat/completions",
+                    clean_base + "/chat/completions",
                     headers={"Authorization": f"Bearer {api_key}"},
                     json=payload,
                     timeout=_CHAT_TIMEOUT,
                 )
-                if resp.status_code == 400 and _EXTRA_BODY:
-                    _EXTRA_BODY.clear()  # provider rejected the extension params
-                    payload = {k: v for k, v in payload.items() if k not in {"enable_thinking"}}
+                if resp.status_code == 400 and "enable_thinking" in payload:
+                    _UNSUPPORTED_THINKING_PROVIDERS.add(provider_key)
+                    payload = {k: v for k, v in payload.items() if k != "enable_thinking"}
                     resp = httpx.post(
-                        base_url.rstrip("/") + "/chat/completions",
+                        clean_base + "/chat/completions",
                         headers={"Authorization": f"Bearer {api_key}"},
                         json=payload,
                         timeout=_CHAT_TIMEOUT,
@@ -413,14 +430,15 @@ def classify_batch(
 
     previous = _previous_group_names(db, ups)
     fetched = _fetch_missing_archives(db, [up.mid for up in ups])
-    now = datetime.now()
+    now = datetime.now(UTC).replace(tzinfo=None)
     video_data = _video_data(db, [up.mid for up in ups], now)
     group_names = [g.name for g in db.query(GroupLocal).order_by(GroupLocal.sort_order).all()]
     prompt = _build_prompt(ups, group_names, video_data)
-    if instruction:
+    effective_instruction = instruction.strip() or str(cfg.get("grouping_instructions") or "").strip()
+    if effective_instruction:
         # appended at the END so the cached prefix (system + group list + UP
         # rows) stays byte-stable across batches with different instructions
-        prompt += "\n补充要求：" + instruction.strip()[:800]
+        prompt += "\n补充要求：" + effective_instruction[:800]
     provider = urlparse(str(cfg["base_url"])).netloc
     evidence = {
         mid: {
@@ -513,11 +531,11 @@ def classify_batch(
             taxonomy.set_status_labels(db, mid, ["待整理"], source="ai")
             result["unclassifiable"] += 1
         elif auto_apply and confidence >= threshold:
+            memberships.clear_memberships(db, up)
             up.group_id = group.id  # primary
             memberships.add_membership(db, up, group.id)
             content_tags = [t for t in tags if t not in DURATION_GROUPS]
-            if content_tags:
-                taxonomy.set_up_tags(db, mid, content_tags, source="ai")
+            taxonomy.set_up_tags(db, mid, content_tags, source="ai")
             # duration groups join as SECONDARY memberships next to the just
             # applied content category — never on their own
             for duration_name in duration_tags:
@@ -565,9 +583,12 @@ def test_connection(db: Session) -> tuple[bool, str]:
     except ApiError as exc:
         return False, exc.message
     try:
-        content = _chat(cfg["base_url"], cfg["api_key"], cfg["model"], "回复 pong")
+        content = _chat(cfg["base_url"], cfg["api_key"], cfg["model"], "回复 pong", use_lock=False)
     except httpx.HTTPError as exc:
         return False, f"连接失败：{exc}"
     except (KeyError, ValueError) as exc:
         return False, f"响应格式异常：{exc}"
     return True, f"连接成功（模型 {cfg['model']}，回复 {content[:20]}）"
+
+
+test_connection.__test__ = False  # type: ignore[attr-defined]

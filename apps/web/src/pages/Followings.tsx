@@ -6,6 +6,7 @@ import {
   type BulkQuery,
   type Group,
   type Paged,
+  type Tag,
   type UpUser,
 } from "../api";
 import { FollowingsToolbar, type StatusLabelCount } from "../components/followings/Toolbar";
@@ -29,7 +30,7 @@ export default function Followings() {
   const queryClient = useQueryClient();
   const url = useFollowingsUrl();
   const { view } = url;
-  const { q, groupId, flag, status, sort, order, mode, pageSize, page } = view;
+  const { q, groupId, flag, status, tagId, sort, order, mode, pageSize, page } = view;
 
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [selectAllFiltered, setSelectAllFiltered] = useState(false);
@@ -45,15 +46,20 @@ export default function Followings() {
   });
   const groups = useMemo(() => groupsQuery.data ?? [], [groupsQuery.data]);
 
+  const tagsQuery = useQuery({
+    queryKey: ["tags"],
+    queryFn: () => api<Tag[]>("/tags"),
+  });
+  const tags = useMemo(() => tagsQuery.data ?? [], [tagsQuery.data]);
+
   const statusesQuery = useQuery({
     queryKey: ["followings", "statuses"],
     queryFn: () => api<{ labels: StatusLabelCount[] }>("/followings/statuses"),
   });
   const statuses = useMemo(() => statusesQuery.data?.labels ?? [], [statusesQuery.data]);
 
-  // 两模式缓存严格区分：all 模式 page 固定 1，请求参数 all=true
   const listQuery = useQuery({
-    queryKey: ["followings", "list", { q, groupId, flag, status, sort, order, mode, pageSize, page }],
+    queryKey: ["followings", "list", { q, groupId, flag, status, tagId, sort, order, mode, pageSize, page }],
     queryFn: () =>
       api<Paged<UpUser>>("/followings", {
         query: {
@@ -61,6 +67,7 @@ export default function Followings() {
           group_id: groupId || undefined,
           flag: flag || undefined,
           status: status || undefined,
+          tag_id: tagId || undefined,
           sort,
           order,
           page: mode === "all" ? 1 : page,
@@ -72,7 +79,7 @@ export default function Followings() {
 
   const items = listQuery.data?.items ?? [];
   const total = listQuery.data?.total ?? 0;
-  const filtersActive = Boolean(q || groupId || flag || status);
+  const filtersActive = Boolean(q || groupId || flag || status || tagId);
   const effectiveCount = selectAllFiltered ? Math.max(0, total - excluded.size) : selected.size;
 
   function clearSelection() {
@@ -81,17 +88,14 @@ export default function Followings() {
     setSelectAllFiltered(false);
   }
 
-  // 选择集只对产生它时的筛选有效：筛选/排序/模式一变就整体作废，
-  // 否则「全选筛选结果 − 排除集」会按新筛选解析出与用户所见不符的范围。
   useEffect(() => {
     setSelected(new Set());
     setExcluded(new Set());
     setSelectAllFiltered(false);
-  }, [q, groupId, flag, status, sort, order, mode]);
+  }, [q, groupId, flag, status, tagId, sort, order, mode]);
 
   const bulkMutation = useMutation({
     mutationFn: (vars: { action: string; params?: Record<string, unknown> }) => {
-      // 全选筛选结果 → 按条件整包提交（减去手动取消的）；否则按勾选 mids。均一次请求。
       const body = selectAllFiltered
         ? {
             query: {
@@ -99,7 +103,7 @@ export default function Followings() {
               group_id: groupId || undefined,
               flag: flag || undefined,
               status: status || undefined,
-              tag_id: undefined,
+              tag_id: tagId || undefined,
               sort,
               order,
             } satisfies BulkQuery,
@@ -116,6 +120,8 @@ export default function Followings() {
       clearSelection();
       void queryClient.invalidateQueries({ queryKey: ["followings"] });
       void queryClient.invalidateQueries({ queryKey: ["groups"] });
+      void queryClient.invalidateQueries({ queryKey: ["tags"] });
+      void queryClient.invalidateQueries({ queryKey: ["system-stats"] });
     },
     onError: (err) => {
       setNotice({ tone: "error", text: err instanceof ApiError ? err.message : "批量操作失败，请重试" });
@@ -131,6 +137,7 @@ export default function Followings() {
       setUndoId(null);
       void queryClient.invalidateQueries({ queryKey: ["followings"] });
       void queryClient.invalidateQueries({ queryKey: ["groups"] });
+      void queryClient.invalidateQueries({ queryKey: ["tags"] });
     },
     onError: (err) => {
       setNotice({ tone: "error", text: err instanceof ApiError ? err.message : "撤销失败，请重试" });
@@ -138,7 +145,6 @@ export default function Followings() {
     },
   });
 
-  // 撤销 toast 8 秒自动消失
   useEffect(() => {
     if (undoId == null) return;
     const timer = window.setTimeout(() => {
@@ -150,7 +156,6 @@ export default function Followings() {
 
   function toggle(mid: number) {
     if (selectAllFiltered) {
-      // 全选筛选结果模式：手动取消勾选进入排除集
       setExcluded((prev) => {
         const next = new Set(prev);
         if (next.has(mid)) next.delete(mid);
@@ -171,7 +176,6 @@ export default function Followings() {
     const isChecked = (mid: number) => (selectAllFiltered ? !excluded.has(mid) : selected.has(mid));
     const allChecked = items.length > 0 && items.every((up) => isChecked(up.mid));
     if (allChecked) {
-      // 全部已勾选 → 取消；处于全选筛选结果模式时一并退出该模式
       clearSelection();
       return;
     }
@@ -207,7 +211,7 @@ export default function Followings() {
       <header className="flex flex-wrap items-center gap-3">
         <h1 className="text-lg font-bold">关注管理</h1>
         {listQuery.data && (
-          <span className="text-xs text-slate-500">
+          <span className="text-xs text-slate-500 tabular-nums">
             共 {total} 个 UP 主{mode === "all" ? " · 全部模式" : ` · 每页 ${pageSize} 条`}
           </span>
         )}
@@ -219,7 +223,7 @@ export default function Followings() {
           onClick={toggleSelectAllFiltered}
           className={`ml-auto px-3 py-1 rounded-full text-xs border transition-colors ${
             selectAllFiltered
-              ? "btn-grad text-white border-transparent shadow-sm"
+              ? "btn-grad text-white border-transparent shadow-sm font-medium"
               : "bg-slate-800/50 border-slate-700 text-slate-300 hover:text-white hover:border-slate-500"
           }`}
         >
@@ -237,6 +241,9 @@ export default function Followings() {
         status={status}
         onStatusChange={url.setStatus}
         statuses={statuses}
+        tagId={tagId}
+        onTagIdChange={url.setTagId}
+        tags={tags}
         sort={sort}
         onSortChange={url.setSort}
         order={order}
@@ -246,11 +253,16 @@ export default function Followings() {
         pageSize={pageSize}
         onPageSizeChange={url.setPageSize}
         groups={groups}
+        onResetFilters={url.resetFilters}
       />
 
       {notice && (
         <p
-          className={`text-xs px-3 py-2 rounded-lg ${notice.tone === "ok" ? "text-emerald-300 bg-emerald-500/10" : "text-red-300 bg-red-500/10"}`}
+          className={`text-xs px-3 py-2 rounded-lg border ${
+            notice.tone === "ok"
+              ? "text-emerald-300 bg-emerald-500/10 border-emerald-500/20"
+              : "text-red-300 bg-red-500/10 border-red-500/20"
+          }`}
           role="status"
           aria-live="polite"
         >
@@ -298,8 +310,15 @@ export default function Followings() {
           onClearGroup={() => runBulk("clear_group")}
           onMarkWatched={() => runBulk("mark_watched")}
           onBlacklist={() => runBulk("blacklist", { value: true })}
+          onUnblacklist={() => runBulk("blacklist", { value: false })}
           onRestore={() => runBulk("restore")}
           onSnooze={() => runBulk("snooze", { days: 7 })}
+          onUnsnooze={() => runBulk("unsnooze")}
+          onAddTags={(t) => runBulk("add_tags", { tags: t })}
+          onRemoveTags={(t) => runBulk("remove_tags", { tags: t })}
+          onSetStatus={(labels) => runBulk("set_status", { labels })}
+          onClearStatus={() => runBulk("clear_status")}
+          onUnfollow={() => runBulk("unfollow", { confirm: true })}
           onClearSelection={clearSelection}
         />
       )}

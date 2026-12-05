@@ -5,48 +5,42 @@
  *
  * Tailwind v4 utilities compile to var(--color-*) references, so remapping the
  * palette vars below rethemes every page without touching its class names.
- * The slate ramp carries the neutral "black glass" look, the indigo ramp is
- * repurposed as a soft rose accent ramp, and --lumi-grad is the single
- * gradient — used for the wordmark, the brand hairline and the primary button.
- *
- * Glassmorphism: .surface is translucent + backdrop-blurred; the blur radius
- * is user-tunable via --lumi-glass-blur (settings → appearance). Large radii
- * come from --lumi-radius / --lumi-radius-sm.
  * ------------------------------------------------------------------------- */
 
 :root {
   color-scheme: dark;
 
-  --lumi-bg: #08080b;
-  --lumi-surface: #101016;
-  --lumi-border: #232330;
-  --lumi-text: #ececf1;
-  --lumi-muted: #8b8b98;
+  --lumi-bg: #07080c;
+  --lumi-surface: #11131c;
+  --lumi-surface-elevated: #171a26;
+  --lumi-border: #252838;
+  --lumi-text: #f1f3f9;
+  --lumi-muted: #9196ab;
   --lumi-accent: #ec4899;
   --lumi-accent-2: #f9a8d4;
   --lumi-ok: #34d399;
   --lumi-warn: #fbbf24;
   --lumi-danger: #f87171;
-  --lumi-grad: linear-gradient(120deg, #f9a8d4 0%, #f472b6 45%, #ec4899 100%);
-  --lumi-glow: 0 8px 32px rgba(236, 72, 153, 0.12);
+  --lumi-grad: linear-gradient(125deg, #f472b6 0%, #ec4899 50%, #db2777 100%);
+  --lumi-glow: 0 12px 36px rgba(236, 72, 153, 0.14);
 
-  --lumi-glass-blur: 14px;
-  --lumi-radius: 22px;
-  --lumi-radius-sm: 12px;
+  --lumi-glass-blur: 16px;
+  --lumi-radius: 18px;
+  --lumi-radius-sm: 10px;
 
-  /* neutral ramp — near-black glass */
-  --color-slate-950: #050507;
-  --color-slate-900: #0d0d12;
-  --color-slate-800: #17171f;
-  --color-slate-700: #26262f;
-  --color-slate-600: #3d3d49;
-  --color-slate-500: #85858f;
-  --color-slate-400: #a5a5b0;
-  --color-slate-300: #c9c9d2;
-  --color-slate-200: #e4e4ea;
-  --color-slate-100: #f1f1f4;
+  /* neutral ramp — deep obsidian glass */
+  --color-slate-950: #06070b;
+  --color-slate-900: #0e1017;
+  --color-slate-800: #181b26;
+  --color-slate-700: #272b3b;
+  --color-slate-600: #3e4459;
+  --color-slate-500: #82889e;
+  --color-slate-400: #a4aac0;
+  --color-slate-300: #cbd0e0;
+  --color-slate-200: #e6e9f2;
+  --color-slate-100: #f4f6fb;
 
-  /* accent ramp — soft rose */
+  /* accent ramp — Bilibili rose-magenta */
   --color-indigo-200: #fbcfe8;
   --color-indigo-300: #f9a8d4;
   --color-indigo-400: #f472b6;
@@ -54,48 +48,52 @@
   --color-indigo-600: #db2777;
   --color-indigo-700: #be185d;
 
-  /* chart palette (ECharts reads these at option-build time) */
+  /* chart palette */
   --chart-1: #ec4899;
-  --chart-2: #8b8b98;
+  --chart-2: #9196ab;
   --chart-3: #34d399;
   --chart-4: #fbbf24;
   --chart-5: #60a5fa;
   --chart-6: #a78bfa;
   --chart-7: #f87171;
   --chart-8: #2dd4bf;
-  --chart-axis: #8b8b98;
-  --chart-split: rgba(139, 139, 152, 0.18);
-  --chart-heat-empty: rgba(139, 139, 152, 0.08);
+  --chart-axis: #9196ab;
+  --chart-split: rgba(145, 150, 171, 0.16);
+  --chart-heat-empty: rgba(145, 150, 171, 0.08);
+  --chart-tooltip-bg: rgba(14, 16, 23, 0.95);
+  --chart-tooltip-border: rgba(236, 72, 153, 0.35);
+  --chart-tooltip-text: #f1f3f9;
 }
 
 html[data-theme="light"] {
   color-scheme: light;
 
-  --lumi-bg: #f6f2f5;
+  --lumi-bg: #f6f5f8;
   --lumi-surface: #ffffff;
-  --lumi-border: #eadfe7;
-  --lumi-text: #1d1520;
-  --lumi-muted: #6e6878;
+  --lumi-surface-elevated: #fbfafd;
+  --lumi-border: #e5dfea;
+  --lumi-text: #181522;
+  --lumi-muted: #645e73;
   --lumi-accent: #db2777;
-  --lumi-accent-2: #f472b6;
-  --lumi-ok: #0e9f6e;
+  --lumi-accent-2: #ec4899;
+  --lumi-ok: #059669;
   --lumi-warn: #b45309;
   --lumi-danger: #dc2626;
-  --lumi-glow: 0 8px 28px rgba(219, 39, 119, 0.1);
+  --lumi-glow: 0 10px 30px rgba(219, 39, 119, 0.09);
 
-  /* neutral ramp — warm paper */
-  --color-slate-950: #f0eaf0;
+  /* neutral ramp — crisp daylight paper */
+  --color-slate-950: #efeaf3;
   --color-slate-900: #ffffff;
-  --color-slate-800: #eee8ee;
-  --color-slate-700: #dcd3dd;
-  --color-slate-600: #7a7482;
-  --color-slate-500: #6e6878;
-  --color-slate-400: #57515f;
-  --color-slate-300: #3d3745;
-  --color-slate-200: #2b2632;
-  --color-slate-100: #1d1923;
+  --color-slate-800: #f1edf5;
+  --color-slate-700: #ddd6e5;
+  --color-slate-600: #7a7389;
+  --color-slate-500: #665f75;
+  --color-slate-400: #4e475c;
+  --color-slate-300: #352f42;
+  --color-slate-200: #231e2e;
+  --color-slate-100: #15111f;
 
-  /* accent ramp — deeper rose for contrast on white */
+  /* accent ramp — deepened for WCAG AA on white */
   --color-indigo-200: #9d174d;
   --color-indigo-300: #be185d;
   --color-indigo-400: #db2777;
@@ -103,18 +101,21 @@ html[data-theme="light"] {
   --color-indigo-600: #c81e6e;
   --color-indigo-700: #a8124e;
 
-  /* chart palette — slightly deepened for white surfaces */
+  /* chart palette — deepened for white surfaces */
   --chart-1: #db2777;
-  --chart-2: #6e6878;
-  --chart-3: #0e9f6e;
+  --chart-2: #645e73;
+  --chart-3: #059669;
   --chart-4: #b45309;
   --chart-5: #2563eb;
   --chart-6: #7c3aed;
   --chart-7: #dc2626;
   --chart-8: #0d9488;
-  --chart-axis: #6e6878;
-  --chart-split: rgba(110, 104, 120, 0.22);
-  --chart-heat-empty: rgba(110, 104, 120, 0.1);
+  --chart-axis: #645e73;
+  --chart-split: rgba(100, 94, 115, 0.18);
+  --chart-heat-empty: rgba(100, 94, 115, 0.09);
+  --chart-tooltip-bg: rgba(255, 255, 255, 0.97);
+  --chart-tooltip-border: rgba(219, 39, 119, 0.3);
+  --chart-tooltip-text: #181522;
 }
 
 html, body, #root {
@@ -123,41 +124,55 @@ html, body, #root {
 
 body {
   margin: 0;
-  /* soft pink light pools behind the glass cards — they give the blur
-     something to diffuse; fixed so they stay put while scrolling */
   background:
-    radial-gradient(1000px 560px at 12% -12%, rgba(236, 72, 153, 0.13), transparent 60%),
-    radial-gradient(880px 520px at 108% 12%, rgba(244, 114, 182, 0.09), transparent 55%),
-    radial-gradient(760px 480px at 50% 118%, rgba(190, 24, 93, 0.08), transparent 60%),
+    radial-gradient(1100px 580px at 10% -10%, rgba(236, 72, 153, 0.12), transparent 60%),
+    radial-gradient(920px 540px at 105% 8%, rgba(99, 102, 241, 0.08), transparent 55%),
+    radial-gradient(800px 500px at 50% 115%, rgba(190, 24, 93, 0.07), transparent 60%),
     var(--lumi-bg);
   background-attachment: fixed;
   color: var(--lumi-text);
-  font-family: "Inter", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  font-family: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
   transition: background-color 0.2s ease, color 0.2s ease;
 }
 
 html[data-theme="light"] body {
   background:
-    radial-gradient(1000px 560px at 12% -12%, rgba(236, 72, 153, 0.1), transparent 60%),
-    radial-gradient(880px 520px at 108% 12%, rgba(244, 114, 182, 0.07), transparent 55%),
+    radial-gradient(1100px 560px at 10% -10%, rgba(236, 72, 153, 0.08), transparent 60%),
+    radial-gradient(920px 520px at 105% 8%, rgba(99, 102, 241, 0.06), transparent 55%),
     var(--lumi-bg);
   background-attachment: fixed;
 }
 
 .surface {
-  background: color-mix(in srgb, var(--lumi-surface) 78%, transparent);
-  border: 1px solid color-mix(in srgb, var(--lumi-border) 82%, transparent);
+  background: color-mix(in srgb, var(--lumi-surface) 84%, transparent);
+  border: 1px solid color-mix(in srgb, var(--lumi-border) 88%, transparent);
   border-radius: var(--lumi-radius);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.03);
   backdrop-filter: blur(var(--lumi-glass-blur)) saturate(140%);
   -webkit-backdrop-filter: blur(var(--lumi-glass-blur)) saturate(140%);
+}
+
+html[data-theme="light"] .surface {
+  background: color-mix(in srgb, var(--lumi-surface) 92%, transparent);
+  box-shadow: 0 2px 12px rgba(24, 21, 34, 0.04), 0 1px 2px rgba(24, 21, 34, 0.03);
+}
+
+.surface-interactive {
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.surface-interactive:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--lumi-accent) 42%, var(--lumi-border));
+  box-shadow: var(--lumi-glow);
 }
 
 .glow {
   box-shadow: var(--lumi-glow);
 }
 
-/* The single gradient accent: wordmark, hairline, primary button. */
 .brand-grad {
   background: var(--lumi-grad);
   -webkit-background-clip: text;
@@ -173,39 +188,64 @@ html[data-theme="light"] body {
 }
 
 .btn-grad {
-  /* deeper range than --lumi-grad: white label needs contrast at both ends */
-  background-image: linear-gradient(120deg, #db2777 0%, #ec4899 55%, #f472b6 100%);
+  background-image: linear-gradient(125deg, #db2777 0%, #ec4899 55%, #f472b6 100%);
   background-size: 150% 100%;
   background-position: 0% 0%;
   border-radius: var(--lumi-radius-sm);
-  box-shadow: 0 2px 14px rgba(236, 72, 153, 0.28);
-  transition: background-position 0.25s ease, filter 0.15s ease;
+  box-shadow: 0 2px 12px rgba(236, 72, 153, 0.28);
+  transition: background-position 0.22s ease, filter 0.15s ease, transform 0.1s ease;
 }
 
-.btn-grad:hover {
+.btn-grad:hover:not(:disabled) {
   background-position: 100% 0%;
-  filter: saturate(1.1);
+  filter: saturate(1.08);
+}
+
+.btn-grad:active:not(:disabled) {
+  transform: scale(0.985);
 }
 
 input, select, textarea, button {
   font: inherit;
 }
 
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
 ::selection {
   background: color-mix(in oklab, var(--lumi-accent) 30%, transparent);
 }
 
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: var(--color-slate-700); border-radius: 6px; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: var(--color-slate-700); border-radius: 999px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--color-slate-600); }
 ::-webkit-scrollbar-track { background: transparent; }
 
-/* Light-mode fixes for hardcoded dark-mode hovers (white ink on white bg). */
+/* Light-mode semantic contrast fixes for status badges, alerts, and hover states */
 html[data-theme="light"] .hover\:text-white:hover {
   color: var(--lumi-text);
 }
 html[data-theme="light"] .hover\:bg-white\/5:hover {
-  background: rgba(0, 0, 0, 0.045);
+  background: rgba(24, 21, 34, 0.045);
+}
+html[data-theme="light"] .bg-white\/5 {
+  background: rgba(24, 21, 34, 0.04);
+}
+html[data-theme="light"] .text-emerald-300,
+html[data-theme="light"] .text-emerald-200 {
+  color: #047857;
+}
+html[data-theme="light"] .text-amber-300,
+html[data-theme="light"] .text-amber-200 {
+  color: #b45309;
+}
+html[data-theme="light"] .text-red-300,
+html[data-theme="light"] .text-red-400 {
+  color: #b91c1c;
+}
+html[data-theme="light"] .text-sky-300 {
+  color: #0369a1;
 }
 
 @media (prefers-reduced-motion: reduce) {

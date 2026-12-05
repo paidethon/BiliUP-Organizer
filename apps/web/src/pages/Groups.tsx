@@ -1,4 +1,5 @@
 import { useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, type Group } from "../api";
 import { Button, Card, EmptyState, ErrorState, Spinner } from "../components/ui";
@@ -92,10 +93,8 @@ export default function Groups() {
   }
 
   const reorderMutation = useMutation({
-    mutationFn: (updates: { id: number; sort_order: number }[]) =>
-      Promise.all(
-        updates.map((u) => api(`/groups/${u.id}`, { method: "PATCH", body: { sort_order: u.sort_order } })),
-      ),
+    mutationFn: (ids: number[]) =>
+      api("/groups/reorder", { method: "POST", body: { ids } }),
     onSuccess: () => invalidate(),
   });
 
@@ -105,15 +104,9 @@ export default function Groups() {
   const [overIndex, setOverIndex] = useState<number | null>(null);
 
   function commitOrder(list: Group[]) {
-    const updates = list
-      .map((g, i) => ({ id: g.id, sort_order: i + 1 }))
-      .filter((u, i) => list[i].sort_order !== u.sort_order);
-    if (!updates.length) return;
-    // optimistic: renumber the cached list so the badges move instantly
-    queryClient.setQueryData<{ id: number; sort_order: number }[]>(["groups"], (old) =>
-      old ? old.map((g) => ({ ...g, sort_order: (list.find((x) => x.id === g.id) as Group).sort_order })) : old,
-    );
-    reorderMutation.mutate(updates);
+    const nextWithOrder = list.map((g, i) => ({ ...g, sort_order: i }));
+    queryClient.setQueryData<Group[]>(["groups"], nextWithOrder);
+    reorderMutation.mutate(list.map((g) => g.id));
   }
 
   function handleDrop(targetIndex: number) {
@@ -256,7 +249,8 @@ export default function Groups() {
                 <div className="flex items-center gap-2">
                   <span
                     aria-hidden="true"
-                    className="shrink-0 min-w-6 h-6 px-1 inline-flex items-center justify-center rounded-md text-xs font-bold text-white tabular-nums btn-grad"
+                    className="shrink-0 min-w-6 h-6 px-1 inline-flex items-center justify-center rounded-md text-xs font-bold text-white tabular-nums"
+                    style={{ backgroundColor: g.color || "#ec4899" }}
                   >
                     {index + 1}
                   </span>
@@ -266,7 +260,13 @@ export default function Groups() {
                       ★
                     </span>
                   )}
-                  <span className="ml-auto text-xs text-slate-500">{g.up_count} 个 UP</span>
+                  <Link
+                    to={`/followings?group=${g.id}`}
+                    onClick={(e) => e.stopPropagation()}
+                    className="ml-auto text-xs text-indigo-300 hover:underline tabular-nums"
+                  >
+                    {g.up_count} 个 UP →
+                  </Link>
                 </div>
                 {g.description ? (
                   <p className="text-xs text-slate-400 line-clamp-2">{g.description}</p>

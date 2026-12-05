@@ -31,19 +31,33 @@ router = APIRouter(prefix="/system", tags=["system"])
 
 @router.get("/stats", response_model=StatsOut)
 def stats(admin: CurrentAdmin, db: DbSession) -> StatsOut:
+    from datetime import UTC, datetime, timedelta
+
     from app.auth import get_bilibili_account
+    from app.models import GroupMember
+    from app.services.settings_store import get_section_raw
 
     total = db.query(UpUser).count()
-    from app.models import GroupMember
-
     grouped = db.query(func.count(func.distinct(GroupMember.up_mid))).scalar() or 0
     missing = db.query(UpUser).filter(UpUser.missing.is_(True)).count()
+    stale_days = int(get_section_raw(db, "reminders").get("stale_days") or 30)
+    stale_cutoff = (datetime.now(UTC) - timedelta(days=stale_days)).strftime("%Y-%m-%d %H:%M:%S")
+    stale = (
+        db.query(UpUser)
+        .filter(
+            UpUser.missing.is_(False),
+            UpUser.blacklisted.is_(False),
+            (UpUser.last_video_at.is_(None)) | (UpUser.last_video_at < stale_cutoff),
+        )
+        .count()
+    )
     last_sync = db.query(SyncRun).filter(SyncRun.status == "success").order_by(SyncRun.id.desc()).first()
     return StatsOut(
         total_ups=total,
         grouped_ups=grouped,
-        ungrouped_ups=total - grouped,
+        ungrouped_ups=max(0, total - grouped),
         missing_ups=missing,
+        stale_ups=stale,
         groups=db.query(GroupLocal).count(),
         open_reminders=db.query(Reminder).filter(Reminder.status == "open").count(),
         pending_suggestions=db.query(AiSuggestion).filter(AiSuggestion.status == "pending").count(),
@@ -123,23 +137,43 @@ def restore_backup(admin: CurrentAdmin, db: DbSession, file: UploadFile) -> dict
     finally:
         check.close()
 
+    import app.db as appdb
+    from app.scheduler import start_scheduler, stop_scheduler
+
+    username = admin.username
+    db.close()
+    stop_scheduler()
     checkpoint_wal()
     engine = get_engine()
     engine.dispose()
+    appdb._engine = None
+    appdb.SessionLocal = None
+
     target = settings.db_path
     backup_before = target.with_suffix(".before-restore.db")
     if target.exists():
         shutil.copy2(target, backup_before)
+    for ext in ("-wal", "-shm"):
+        sidecar = target.parent / f"{target.name}{ext}"
+        if sidecar.exists():
+            sidecar.unlink(missing_ok=True)
     shutil.move(str(tmp_path), str(target))
-    log_action(
-        db,
-        admin.username,
-        "system.backup_restore",
-        detail={"uploaded_bytes": len(data), "previous_saved": backup_before.name},
-    )
+
+    appdb.run_migrations()
+    fresh_db = appdb.get_session_factory()()
+    try:
+        log_action(
+            fresh_db,
+            username,
+            "system.backup_restore",
+            detail={"uploaded_bytes": len(data), "previous_saved": backup_before.name},
+        )
+    finally:
+        fresh_db.close()
+    start_scheduler()
     return {
         "ok": True,
-        "message": "database restored; restart the app to reconnect",
+        "message": "数据库已恢复并重新连接",
         "previous_saved_as": backup_before.name,
     }
 

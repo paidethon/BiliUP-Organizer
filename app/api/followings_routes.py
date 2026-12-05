@@ -65,12 +65,16 @@ _BULK_ACTIONS = {
 
 
 def _flag_condition(db, flag: str):  # noqa: ANN001, ANN201
+    from app.services.settings_store import get_section_raw
+
     now = datetime.now(UTC)
     if flag == "stale":
-        cutoff = (now - timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S")
+        stale_days = int(get_section_raw(db, "reminders").get("stale_days") or 30)
+        cutoff = (now - timedelta(days=stale_days)).strftime("%Y-%m-%d %H:%M:%S")
         return or_(UpUser.last_video_at.is_(None), UpUser.last_video_at < cutoff)
     if flag == "unwatched":
-        cutoff = (now - timedelta(days=14)).strftime("%Y-%m-%d %H:%M:%S")
+        unwatched_days = int(get_section_raw(db, "reminders").get("long_unwatched_days") or 14)
+        cutoff = (now - timedelta(days=unwatched_days)).strftime("%Y-%m-%d %H:%M:%S")
         return or_(UpUser.last_watched_at.is_(None), UpUser.last_watched_at < cutoff)
     if flag == "never":
         return UpUser.watched_count == 0
@@ -282,22 +286,36 @@ def bulk_action(payload: BulkIn, admin: CurrentAdmin, db: DbSession) -> BulkOut:
         group = _target_group()
         if group is None:
             raise bad_request("params.group_id must reference an existing group")
+        up_mids = [up.mid for up in ups]
+        existing_in_group = {
+            row[0]
+            for row in db.query(GroupMember.up_mid)
+            .filter(GroupMember.group_id == group.id, GroupMember.up_mid.in_(up_mids))
+            .all()
+        }
         for up in ups:
+            added = False
+            if up.mid not in existing_in_group:
+                db.add(GroupMember(up_mid=up.mid, group_id=group.id))
+                existing_in_group.add(up.mid)
+                added = True
             if payload.action == "set_group":
-                up.group_id = group.id  # primary
-            if memberships.add_membership(db, up, group.id) or payload.action == "set_group":
+                up.group_id = group.id
                 changed += 1
+            else:
+                if up.group_id is None:
+                    up.group_id = group.id
+                if added:
+                    changed += 1
     elif payload.action == "replace_group":
-        # explicit REPLACE: clear every membership, then make the target the
-        # sole (primary) group. Distinct from add_to_group (append) so a bulk
-        # edit can never silently wipe the UP's other groups.
         group = _target_group()
         if group is None:
             raise bad_request("params.group_id must reference an existing group")
+        up_mids = [up.mid for up in ups]
+        db.query(GroupMember).filter(GroupMember.up_mid.in_(up_mids)).delete(synchronize_session=False)
         for up in ups:
-            memberships.clear_memberships(db, up)
             up.group_id = group.id
-            memberships.add_membership(db, up, group.id)
+            db.add(GroupMember(up_mid=up.mid, group_id=group.id))
             changed += 1
     elif payload.action == "remove_from_group":
         group = _target_group()
@@ -307,8 +325,10 @@ def bulk_action(payload: BulkIn, admin: CurrentAdmin, db: DbSession) -> BulkOut:
             if memberships.remove_membership(db, up, group.id):
                 changed += 1
     elif payload.action == "clear_group":
+        up_mids = [up.mid for up in ups]
+        db.query(GroupMember).filter(GroupMember.up_mid.in_(up_mids)).delete(synchronize_session=False)
         for up in ups:
-            memberships.clear_memberships(db, up)
+            up.group_id = None
             changed += 1
     elif payload.action == "mark_watched":
         for up in ups:
@@ -336,36 +356,75 @@ def bulk_action(payload: BulkIn, admin: CurrentAdmin, db: DbSession) -> BulkOut:
             up.last_seen_at = utcnow()
             changed += 1
     elif payload.action == "add_tags":
-        names = [str(t) for t in params.get("tags", []) if str(t).strip()]
-        for up in ups:
-            if taxonomy.set_up_tags(db, up.mid, names, source="manual") > 0:
-                changed += 1
+        names = list(dict.fromkeys(str(t).strip()[:32] for t in params.get("tags", []) if str(t).strip()))
+        if names:
+            tag_objs = [taxonomy.ensure_tag(db, name) for name in names]
+            tag_ids = [t.id for t in tag_objs]
+            up_mids = [up.mid for up in ups]
+            existing_pairs = {
+                (int(mid_), int(tid_))
+                for mid_, tid_ in db.query(UpTag.up_mid, UpTag.tag_id)
+                .filter(UpTag.up_mid.in_(up_mids), UpTag.tag_id.in_(tag_ids))
+                .all()
+            }
+            for up in ups:
+                up_added = False
+                for tid in tag_ids:
+                    if (up.mid, tid) not in existing_pairs:
+                        db.add(UpTag(up_mid=up.mid, tag_id=tid, source="manual"))
+                        existing_pairs.add((up.mid, tid))
+                        up_added = True
+                if up_added:
+                    changed += 1
     elif payload.action == "remove_tags":
         names = [str(t) for t in params.get("tags", []) if str(t).strip()]
         tag_ids = [row[0] for row in db.query(Tag.id).filter(Tag.name.in_(names)).all()] if names else []
-        for up in ups:
-            deleted = 0
-            if tag_ids:
-                deleted = (
-                    db.query(UpTag)
-                    .filter(UpTag.up_mid == up.mid, UpTag.tag_id.in_(tag_ids))
-                    .delete(synchronize_session=False)
+        if tag_ids:
+            up_mids = [up.mid for up in ups]
+            affected_mids = {
+                int(row[0])
+                for row in db.query(UpTag.up_mid)
+                .filter(UpTag.up_mid.in_(up_mids), UpTag.tag_id.in_(tag_ids))
+                .distinct()
+                .all()
+            }
+            if affected_mids:
+                db.query(UpTag).filter(UpTag.up_mid.in_(affected_mids), UpTag.tag_id.in_(tag_ids)).delete(
+                    synchronize_session=False
                 )
-            if deleted:
-                changed += 1
+                changed = len(affected_mids)
     elif payload.action == "set_status":
-        labels = [str(label) for label in params.get("labels", [])]
+        labels = list(dict.fromkeys(str(label) for label in params.get("labels", [])))
         for label in labels:
             if label not in STATUS_LABELS:
                 raise bad_request(f"unknown status label: {label}")
-        for up in ups:
-            if taxonomy.set_status_labels(db, up.mid, labels, source="manual") > 0:
-                changed += 1
+        if labels:
+            up_mids = [up.mid for up in ups]
+            existing_pairs = {
+                (int(mid_), str(lbl_))
+                for mid_, lbl_ in db.query(UpStatusLabel.up_mid, UpStatusLabel.label)
+                .filter(UpStatusLabel.up_mid.in_(up_mids), UpStatusLabel.label.in_(labels))
+                .all()
+            }
+            for up in ups:
+                up_added = False
+                for label in labels:
+                    if (up.mid, label) not in existing_pairs:
+                        db.add(UpStatusLabel(up_mid=up.mid, label=label, source="manual"))
+                        existing_pairs.add((up.mid, label))
+                        up_added = True
+                if up_added:
+                    changed += 1
     elif payload.action == "clear_status":
         labels = [str(label) for label in params.get("labels", [])]
-        for up in ups:
-            if taxonomy.clear_status_labels(db, up.mid, labels or None) > 0:
-                changed += 1
+        up_mids = [up.mid for up in ups]
+        q_del = db.query(UpStatusLabel).filter(UpStatusLabel.up_mid.in_(up_mids))
+        if labels:
+            q_del = q_del.filter(UpStatusLabel.label.in_(labels))
+        affected_mids = {int(r.up_mid) for r in q_del.all()}
+        if affected_mids:
+            q_del.delete(synchronize_session=False)
+            changed = len(affected_mids)
     elif payload.action in ("native_move", "unfollow"):
         changed = _external_bulk(db, payload.action, params, ups)
 
@@ -404,17 +463,30 @@ def _external_bulk(db, action: str, params: dict, ups: list[UpUser]) -> int:  # 
     from app.services.bilibili.unfollow import unfollow_users
 
     if action == "native_move":
-        tag_id = int(params.get("tag_id", 0))
-        if not tag_id:
+        if params.get("tag_id") is None:
             raise bad_request("params.tag_id is required")
+        tag_id = int(params["tag_id"])
         return add_users_to_tag(db, tag_id, mids)
     if action == "unfollow":
         if not params.get("confirm"):
             raise bad_request("unfollow requires params.confirm = true")
-        unfollow_users(db, mids)
+        from app.models import BilibiliAccount
+        from app.services.bilibili.errors import RiskControlError
+
+        confirmed = 0
         for up in ups:
-            up.missing = True
-        return len(ups)
+            try:
+                unfollow_users(db, [up.mid])
+                up.missing = True
+                confirmed += 1
+            except RiskControlError:
+                db.commit()
+                acct = db.get(BilibiliAccount, 1)
+                if acct is not None:
+                    acct.risk_flag = True
+                    db.commit()
+                raise
+        return confirmed
     raise bad_request(f"unknown external action: {action}")
 
 

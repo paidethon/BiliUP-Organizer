@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import threading
 from datetime import UTC, datetime
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models import BilibiliAccount, SyncRun, UpUser, WatchHistory
@@ -12,6 +14,36 @@ from app.util import utcnow
 _TS_FORMAT = "%Y-%m-%d %H:%M:%S"
 _DEFAULT_HISTORY_PAGES = 5
 _DEFAULT_HISTORY_WINDOW = 14  # days; window-based fetch makes day stats complete
+_SYNC_LOCK = threading.Lock()
+
+
+def try_acquire_sync_lock() -> bool:
+    return _SYNC_LOCK.acquire(blocking=False)
+
+
+def release_sync_lock() -> None:
+    if _SYNC_LOCK.locked():
+        try:
+            _SYNC_LOCK.release()
+        except RuntimeError:
+            pass
+
+
+def recover_interrupted_sync_runs() -> int:
+    """Mark stale 'running' SyncRun rows from a previous process crash/restart as failed."""
+    from app.db import get_session_factory
+
+    with get_session_factory()() as db:
+        rows = db.query(SyncRun).filter(SyncRun.status == "running").all()
+        if not rows:
+            return 0
+        now = utcnow()
+        for row in rows:
+            row.status = "failed"
+            row.error = row.error or "服务重启导致同步中断"
+            row.finished_at = now
+        db.commit()
+        return len(rows)
 
 
 def run_sync_kind(db: Session, kind: str, **kwargs) -> dict:
@@ -84,9 +116,13 @@ def refresh_archives(db: Session) -> int:
         db.query(UpUser)
         .filter(
             UpUser.missing.is_(False),
-            (UpUser.last_video_at.is_(None)) | (UpUser.last_video_at < cutoff),
+            (UpUser.archives_synced_at.is_(None)) | (UpUser.archives_synced_at < cutoff),
         )
-        .order_by(UpUser.last_video_at.asc().nulls_first())
+        .order_by(
+            UpUser.archives_synced_at.asc().nulls_first(),
+            UpUser.last_video_at.desc().nulls_last(),
+            UpUser.mid.asc(),
+        )
         .limit(40)
         .all()
     )
@@ -125,6 +161,7 @@ def run_followings_sync(db: Session) -> dict:
             continue
         seen_mids.add(mid)
         up = ups_by_mid.get(mid)
+        remote_followed_at = str(row.get("followed_at") or "").strip() or None
         if up is None:
             db.add(
                 UpUser(
@@ -134,7 +171,7 @@ def run_followings_sync(db: Session) -> dict:
                     face=str(row.get("face") or ""),
                     official_type=_int_or(row.get("official_type"), -1),
                     special=bool(row.get("special") or False),
-                    followed_at=now,
+                    followed_at=remote_followed_at or now,
                     ai_status="none",
                     last_seen_at=now,
                     missing=False,
@@ -151,6 +188,10 @@ def run_followings_sync(db: Session) -> dict:
             official_type = row.get("official_type")
             if official_type is not None:
                 up.official_type = _int_or(official_type, up.official_type)
+            if remote_followed_at and (
+                not up.followed_at or up.followed_at == up.created_at or remote_followed_at < up.followed_at
+            ):
+                up.followed_at = remote_followed_at
             up.special = bool(row.get("special", up.special))
             up.last_seen_at = now
             up.missing = False
@@ -189,6 +230,8 @@ def run_watch_history_sync(db: Session) -> dict:
         return {"skipped": "not_logged_in"}
 
     sync_cfg = get_section_raw(db, "sync")
+    if sync_cfg.get("history_enabled", True) is False:
+        return {"skipped": "history_disabled", "fetched": 0, "new": 0, "ups_touched": 0}
     max_pages = _int_or(sync_cfg.get("history_max_pages"), _DEFAULT_HISTORY_PAGES) or _DEFAULT_HISTORY_PAGES
     window_days = (
         _int_or(sync_cfg.get("history_window_days"), _DEFAULT_HISTORY_WINDOW) or _DEFAULT_HISTORY_WINDOW
@@ -215,9 +258,12 @@ def run_watch_history_sync(db: Session) -> dict:
 
     existing: dict[tuple[str, str], WatchHistory] = {}
     if pairs:
-        rows = db.query(WatchHistory).filter(WatchHistory.bvid.in_([p[0] for p in pairs])).all()
-        for row in rows:
-            existing.setdefault((row.bvid, row.view_at), row)
+        bvid_list = list(dict.fromkeys(p[0] for p in pairs))
+        for start in range(0, len(bvid_list), 500):
+            chunk = bvid_list[start : start + 500]
+            rows = db.query(WatchHistory).filter(WatchHistory.bvid.in_(chunk)).all()
+            for row in rows:
+                existing.setdefault((row.bvid, row.view_at), row)
 
     new = 0
     touched: set[int] = set()
@@ -256,11 +302,24 @@ def run_watch_history_sync(db: Session) -> dict:
             touched.add(up_mid)
 
     db.flush()
-    for mid in touched:
-        up = ups_by_mid[mid]
-        watched = db.query(WatchHistory).filter(WatchHistory.up_mid == mid).all()
-        up.last_watched_at = max(r.view_at for r in watched)
-        up.watched_count = len({r.bvid for r in watched})
+    if touched:
+        touched_list = sorted(touched)
+        for start in range(0, len(touched_list), 500):
+            chunk = touched_list[start : start + 500]
+            agg_rows = (
+                db.query(
+                    WatchHistory.up_mid,
+                    func.max(WatchHistory.view_at),
+                    func.count(func.distinct(WatchHistory.bvid)),
+                )
+                .filter(WatchHistory.up_mid.in_(chunk))
+                .group_by(WatchHistory.up_mid)
+                .all()
+            )
+            for mid, max_view_at, distinct_bvids in agg_rows:
+                if mid in ups_by_mid:
+                    ups_by_mid[mid].last_watched_at = max_view_at
+                    ups_by_mid[mid].watched_count = int(distinct_bvids or 0)
 
     db.commit()
 
@@ -321,7 +380,17 @@ def latest_run(db: Session, kind: str | None = None) -> SyncRun | None:
 
 
 def record_run(db: Session, kind: str, fn) -> SyncRun:  # noqa: ANN001
-    """Run fn(db) inside a tracked SyncRun row; used by the scheduler."""
+    """Run fn(db) inside a tracked SyncRun row; skips cleanly if another sync holds the lock."""
+    if not try_acquire_sync_lock():
+        run = SyncRun(
+            kind=kind,
+            status="success",
+            stats_json=json.dumps({"skipped": "already_running"}, ensure_ascii=False),
+            finished_at=utcnow(),
+        )
+        db.add(run)
+        db.commit()
+        return run
     run = SyncRun(kind=kind, status="running")
     db.add(run)
     db.commit()
@@ -337,6 +406,7 @@ def record_run(db: Session, kind: str, fn) -> SyncRun:  # noqa: ANN001
     finally:
         run.finished_at = utcnow()
         db.commit()
+        release_sync_lock()
     return run
 
 
