@@ -1,15 +1,11 @@
-// Thin React wrapper around the useEChart hook.
-
 import { useRef } from "react";
 import type { EChartsOption } from "echarts";
-import { useEChart, type PointClickInfo } from "./useEChart";
-import type { ChartTheme } from "./useEChart";
+import { useEChart, type ChartTheme, type PointClickInfo } from "./useEChart";
 
 export interface ChartCanvasProps {
   optionFactory: (theme: ChartTheme) => EChartsOption;
   height?: number;
   onPointClick?: (info: PointClickInfo) => void;
-  /** accessible name; defaults to a generic label */
   ariaLabel?: string;
 }
 
@@ -26,7 +22,7 @@ export function ChartCanvas({ optionFactory, height = 220, onPointClick, ariaLab
       },
     }),
     [optionFactory],
-    onPointClick
+    onPointClick,
   );
 
   return <div ref={ref} style={{ width: "100%", height }} role="img" aria-label={ariaLabel ?? "统计图表"} />;

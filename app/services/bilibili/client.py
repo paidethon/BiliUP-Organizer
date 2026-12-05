@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import secrets
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
@@ -29,7 +30,7 @@ USER_AGENT = (
     "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 )
 
-DEFAULT_MIN_INTERVAL = 0.6  # seconds between upstream calls (RESEARCH §9.5)
+DEFAULT_MIN_INTERVAL = 0.8  # seconds between upstream calls (polite global floor)
 RISK_RETRY_MAX = 2  # at most 2 retries after a -412/-352 (frozen contract)
 RISK_BACKOFF_BASE = 2.0  # exponential backoff: 2s, 4s
 QR_EXPIRES_SECONDS = 180  # qrcode_key TTL (RESEARCH §2.1)
@@ -37,6 +38,9 @@ DEFAULT_PAGE_SIZE = 50  # followings ps (RESEARCH §4)
 ARCHIVE_PAGE_SIZE = 30  # arc search ps (RESEARCH §5)
 HISTORY_PAGE_SIZE = 20  # history/search ps (RESEARCH §6.1)
 MAX_FOLLOWING_PAGES = 100  # hard cap so a lying `total` cannot loop forever
+
+_GLOBAL_THROTTLE_LOCK = threading.Lock()
+_GLOBAL_LAST_REQUEST_AT: float | None = None
 
 
 class BiliClient:
@@ -142,7 +146,20 @@ class BiliClient:
         return _parse_body(response)
 
     def _throttle(self) -> None:
-        """min_interval + random jitter between calls (RESEARCH §9.5)."""
+        """Process-wide min_interval + random jitter between upstream calls."""
+        global _GLOBAL_LAST_REQUEST_AT
+        use_global = self._clock is time.monotonic and self._sleep is time.sleep
+        if use_global:
+            with _GLOBAL_THROTTLE_LOCK:
+                if _GLOBAL_LAST_REQUEST_AT is not None and self.min_interval > 0:
+                    wait = _GLOBAL_LAST_REQUEST_AT + self._interval() - self._clock()
+                    if wait > 0:
+                        self._sleep(wait)
+                now = self._clock()
+                _GLOBAL_LAST_REQUEST_AT = now
+                self._last_request_at = now
+            return
+
         if self._last_request_at is not None and self.min_interval > 0:
             wait = self._last_request_at + self._interval() - self._clock()
             if wait > 0:

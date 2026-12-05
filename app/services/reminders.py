@@ -299,15 +299,58 @@ def run_scan(db: Session) -> dict:
                 resolved += 1
 
         lumirss_row = existing.get(_LUMIRSS_KEY)
-        if lumirss_row is not None and lumirss_row.status != "open":
+        if lumirss_row is not None and lumirss_row.status == "acknowledged":
             lumirss_row.status = "open"
             lumirss_row.updated_at = now_str
 
         db.commit()
+        if created > 0:
+            _notify_email_best_effort(db)
     except Exception:  # noqa: BLE001 - a scan must never break the scheduler/API
         log.exception("reminder scan failed")
         db.rollback()
     return {"created": created, "resolved": resolved}
+
+
+def _notify_email_best_effort(db: Session) -> None:
+    """Send a digest email for un-notified open reminders when email notifications are enabled."""
+    from html import escape
+
+    from app.config import get_settings
+    from app.services.emailer import send_email
+
+    if get_settings().app_env == "test" or get_settings().demo_mode:
+        return
+    try:
+        rem_cfg = get_section_raw(db, "reminders")
+        smtp_cfg = get_section_raw(db, "smtp")
+        if not rem_cfg.get("email_enabled"):
+            return
+        if not smtp_cfg.get("host") or not smtp_cfg.get("to_addr"):
+            return
+        if "enabled" in smtp_cfg and smtp_cfg.get("enabled") is False:
+            return
+        unnotified = (
+            db.query(Reminder)
+            .filter(Reminder.status == "open", Reminder.notified.is_(False))
+            .order_by(Reminder.id.desc())
+            .limit(20)
+            .all()
+        )
+        if not unnotified:
+            return
+        items_html = "".join(
+            f"<li><strong>[{escape(r.severity.upper())}] {escape(r.title)}</strong><br/>{escape(r.body)}</li>"
+            for r in unnotified
+        )
+        html = f"<h2>BiliUP Organizer 提醒汇总（{len(unnotified)} 条）</h2><ul>{items_html}</ul>"
+        send_email(db, f"[BiliUP Organizer] 新增 {len(unnotified)} 条待处理提醒", html)
+        for r in unnotified:
+            r.notified = True
+        db.commit()
+    except Exception:  # noqa: BLE001
+        log.warning("reminder digest email failed", exc_info=True)
+        db.rollback()
 
 
 def acknowledge(db: Session, reminder_id: int) -> bool:

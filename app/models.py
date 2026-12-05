@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -178,6 +178,7 @@ class UpUser(Base):
     last_video_bvid: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_video_title: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_video_at: Mapped[str | None] = mapped_column(Text, nullable=True)
+    archives_synced_at: Mapped[str | None] = mapped_column(Text, nullable=True, index=True)
     last_seen_at: Mapped[str | None] = mapped_column(Text, nullable=True)
     missing: Mapped[bool] = mapped_column(Boolean, default=False)
     last_watched_at: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -220,6 +221,11 @@ class WatchHistory(Base):
     view_at: Mapped[str] = mapped_column(Text, index=True)
     progress: Mapped[int] = mapped_column(Integer, default=0)
     duration_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    __table_args__ = (
+        Index("ix_watch_history_up_view", "up_mid", "view_at"),
+        Index("ix_watch_history_bvid", "bvid"),
+        Index("uq_watch_history_bvid_viewat", "bvid", "view_at", unique=True),
+    )
 
 
 class WatchAuthor(Base):

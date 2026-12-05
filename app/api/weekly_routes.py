@@ -24,13 +24,14 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentAdmin, DbSession
 from app.audit import log_action
 from app.config import get_settings
+from app.errors import ApiError, bad_request, not_found
 from app.models import WeeklyReport
 from app.schemas import WeeklyReportOut
 from app.services import weekly_report as service
@@ -43,7 +44,7 @@ router = APIRouter(prefix="/weekly-report", tags=["weekly-report"])
 def _report_or_404(db: Session, report_id: int) -> WeeklyReport:
     report = db.get(WeeklyReport, report_id)
     if report is None:
-        raise HTTPException(status_code=404, detail="report not found")
+        raise not_found("report not found")
     return report
 
 
@@ -65,6 +66,7 @@ def _report_payload(report: WeeklyReport) -> dict:
         "sent_at": report.sent_at,
         "sent_to": report.sent_to,
         "stats": service._safe_json(report.stats_json),
+        "html": report.html,
         "ai_text": report.ai_text,
     }
 
@@ -98,7 +100,7 @@ def week_info(admin: CurrentAdmin, db: DbSession, date: str | None = Query(defau
     revisions. Any day of the week resolves to the same natural week."""
     target = parse_date(date)
     if date and target is None:
-        raise HTTPException(status_code=400, detail="invalid date, expected YYYY-MM-DD")
+        raise bad_request("invalid date, expected YYYY-MM-DD")
     start, end, is_complete = service.resolve_week(target)
     revisions = (
         db.query(WeeklyReport)
@@ -147,9 +149,9 @@ def stats(
     if start and end:
         start_day, end_day = parse_date(start), parse_date(end)
         if start_day is None or end_day is None:
-            raise HTTPException(status_code=400, detail="invalid range, expected YYYY-MM-DD")
+            raise bad_request("invalid range, expected YYYY-MM-DD")
         if end_day <= start_day:
-            raise HTTPException(status_code=400, detail="end must be after start")
+            raise bad_request("end must be after start")
         return range_stats(db, start_day, end_day, include_prev=True)
     if days:
         from datetime import timedelta
@@ -171,10 +173,10 @@ def generate(admin: CurrentAdmin, db: DbSession, payload: GenerateIn) -> dict:
     contains week_start. No SMTP/AI dependency for saving."""
     week_day = parse_date(payload.week_start)
     if week_day is None:
-        raise HTTPException(status_code=400, detail="invalid week_start, expected YYYY-MM-DD")
+        raise bad_request("invalid week_start, expected YYYY-MM-DD")
     result = service.generate_report(db, week_day, save=payload.save, actor=admin.username)
     if isinstance(result, dict):  # only errors come back as plain dicts
-        raise HTTPException(status_code=400, detail=result.get("message", "generate failed"))
+        raise bad_request(str(result.get("message", "generate failed")))
     log_action(
         db,
         admin.username,
@@ -195,13 +197,13 @@ def regenerate(admin: CurrentAdmin, db: DbSession, report_id: int) -> dict:
     """Create an explicit new revision; the original stays readable."""
     old = _report_or_404(db, report_id)
     if old.is_legacy or not old.period_start:
-        raise HTTPException(status_code=400, detail="旧版周报没有自然周区间，请选择具体周重新生成")
+        raise bad_request("旧版周报没有自然周区间，请选择具体周重新生成")
     week_day = parse_date(old.period_start)
     if week_day is None:
-        raise HTTPException(status_code=400, detail="stored period_start is not a valid date")
+        raise bad_request("stored period_start is not a valid date")
     result = service.generate_report(db, week_day, save=True, actor=admin.username, force_revision=True)
     if isinstance(result, dict):
-        raise HTTPException(status_code=400, detail=result.get("message", "regenerate failed"))
+        raise bad_request(str(result.get("message", "regenerate failed")))
     log_action(db, admin.username, "weekly_report.regenerate", entity_id=str(report_id))
     return {"saved": True, "report": _report_payload(result)}
 
@@ -212,7 +214,7 @@ def send(admin: CurrentAdmin, db: DbSession, report_id: int) -> dict:
     result = service.send_report(db, report)
     log_action(db, admin.username, "weekly_report.send", entity_id=str(report_id), detail=result)
     if not result.get("ok"):
-        raise HTTPException(status_code=502, detail=result.get("message", "send failed"))
+        raise ApiError(502, "email_send_failed", str(result.get("message", "send failed")))
     return result
 
 
@@ -248,7 +250,7 @@ def export(
             media_type="application/json; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="{stem}.json"'},
         )
-    raise HTTPException(status_code=400, detail="format must be html, md or json")
+    raise bad_request("format must be html, md or json")
 
 
 # ----------------------------------------------------------- legacy endpoints

@@ -73,7 +73,7 @@ class QrPollOut(BaseModel):
 
 
 class CookieIn(BaseModel):
-    cookie: str = Field(min_length=1, max_length=8192)
+    cookie: str = Field(min_length=1, max_length=2_000_000)
 
 
 class SyncRunOut(OrmModel):
@@ -162,6 +162,10 @@ class GroupMergeIn(BaseModel):
     into_id: int
 
 
+class GroupReorderIn(BaseModel):
+    ids: list[int] = Field(min_length=1)
+
+
 class AliasIn(BaseModel):
     alias: str = Field(min_length=1, max_length=64)
 
@@ -197,6 +201,10 @@ class NativeGroupOut(OrmModel):
     bili_tag_name: str
     local_group_id: int | None
     synced_at: str | None
+
+
+class NativeGroupMapIn(BaseModel):
+    local_group_id: int | None = None
 
 
 class NativePushIn(BaseModel):
@@ -273,6 +281,9 @@ class SuggestionOut(OrmModel):
 class ReviewDecideIn(BaseModel):
     ids: list[int] = Field(min_length=1)
     decision: str  # accept | reject | unclassifiable
+    override_group_id: int | None = None
+    override_group_name: str | None = Field(default=None, max_length=64)
+    override_tags: list[str] | None = None
 
 
 class ReviewRunIn(BaseModel):
@@ -469,6 +480,7 @@ class StatsOut(BaseModel):
     grouped_ups: int
     ungrouped_ups: int
     missing_ups: int
+    stale_ups: int = 0
     groups: int
     open_reminders: int
     pending_suggestions: int

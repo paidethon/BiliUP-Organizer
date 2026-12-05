@@ -72,6 +72,17 @@ log = logging.getLogger(__name__)
 
 _DRY_RUN_NOTE = "dry run：只读预览，不产生任何远端写操作或备份文件"
 _WRITE_BATCH = 50
+_MAX_CUSTOM_TAGS = 20
+_IMPORT_PALETTE = (
+    "#6366f1",
+    "#0ea5e9",
+    "#10b981",
+    "#f59e0b",
+    "#ec4899",
+    "#8b5cf6",
+    "#14b8a6",
+    "#f97316",
+)
 
 
 # --------------------------------------------------------------------- reads
@@ -154,6 +165,19 @@ def _compute_plan(db: Session, client, mode: str) -> dict:  # noqa: ANN001
     tag_of_group = {gid: tid for gid, tid in managed.items() if gid in groups}
     unmapped_local_groups = sorted(groups[gid].name for gid in groups if gid not in tag_of_group)
 
+    mapped_tag_ids = set(tag_of_group.values())
+    free_remote_by_name = {
+        str(t["bili_tag_name"]): int(t["bili_tag_id"])
+        for t in tags
+        if int(t["bili_tag_id"]) > 0 and int(t["bili_tag_id"]) not in mapped_tag_ids
+    }
+    would_bind_existing = [name for name in unmapped_local_groups if name in free_remote_by_name]
+    need_create = [name for name in unmapped_local_groups if name not in free_remote_by_name]
+    existing_custom_count = sum(1 for t in tags if int(t["bili_tag_id"]) > 0)
+    available_slots = max(0, _MAX_CUSTOM_TAGS - existing_custom_count)
+    would_create_tags = need_create[:available_slots]
+    over_limit_groups = need_create[available_slots:]
+
     desired = _desired_by_tag(db, tag_of_group)
     current, tag_reads_complete = _read_remote_tag_members(db, sorted(tag_of_group.values()), client)
 
@@ -195,6 +219,9 @@ def _compute_plan(db: Session, client, mode: str) -> dict:  # noqa: ANN001
             groups[gid].name: tid for gid, tid in sorted(tag_of_group.items(), key=lambda kv: kv[1])
         },
         "unmapped_local_groups": unmapped_local_groups,
+        "would_bind_existing": would_bind_existing,
+        "would_create_tags": would_create_tags,
+        "over_limit_groups": over_limit_groups,
         "stale_mappings_cleared": stale_mappings,
         "to_add": {str(tag): sorted(mids) for tag, mids in to_add_by_tag.items() if mids},
         "to_remove": {str(tag): sorted(mids) for tag, mids in to_remove_by_tag.items() if mids},
@@ -265,23 +292,61 @@ def push(db: Session, mode: str = "append", dry_run: bool = False, run: SyncRun 
         plan = _compute_plan(db, client, mode)
         stale_cleared = list(plan.get("stale_mappings_cleared", []))
 
-        # 2) create native tags for mapped local groups that have none yet
+        # 2) auto-bind matching unmapped remote tags first, then create missing native tags up to cap
         created = 0
+        bound_existing = 0
+        over_limit: list[str] = []
+        remote_tags_now = list_tags(db, client=client)
         managed = _managed_tag_map(db)
-        unmapped = [g for g in db.query(GroupLocal).all() if int(g.id) not in managed]
+        mapped_tag_ids = set(managed.values())
+        free_remote_by_name = {
+            str(t["bili_tag_name"]): int(t["bili_tag_id"])
+            for t in remote_tags_now
+            if int(t["bili_tag_id"]) > 0 and int(t["bili_tag_id"]) not in mapped_tag_ids
+        }
+        custom_count = sum(1 for t in remote_tags_now if int(t["bili_tag_id"]) > 0)
+        unmapped = [
+            g
+            for g in db.query(GroupLocal).order_by(GroupLocal.sort_order.asc(), GroupLocal.id.asc()).all()
+            if int(g.id) not in managed
+        ]
         for group in unmapped:
-            tag_id = create_tag(db, group.name, client=client)
+            matched_tid = free_remote_by_name.pop(group.name, None)
+            if matched_tid is not None:
+                row = db.query(NativeGroupMap).filter(NativeGroupMap.bili_tag_id == matched_tid).first()
+                if row is not None:
+                    row.local_group_id = int(group.id)
+                    row.synced_at = utcnow()
+                    bound_existing += 1
+                continue
+            if custom_count >= _MAX_CUSTOM_TAGS:
+                over_limit.append(group.name)
+                continue
+            try:
+                tag_id = create_tag(db, group.name, client=client)
+            except UpstreamParamError as exc:
+                if exc.code in (22105, 22106, 22107):
+                    over_limit.append(group.name)
+                    continue
+                raise
             if tag_id:
-                db.add(
-                    NativeGroupMap(
-                        bili_tag_id=tag_id,
-                        bili_tag_name=group.name,
-                        local_group_id=int(group.id),
-                        synced_at=utcnow(),
+                existing_map = db.query(NativeGroupMap).filter(NativeGroupMap.bili_tag_id == tag_id).first()
+                if existing_map is None:
+                    db.add(
+                        NativeGroupMap(
+                            bili_tag_id=tag_id,
+                            bili_tag_name=group.name,
+                            local_group_id=int(group.id),
+                            synced_at=utcnow(),
+                        )
                     )
-                )
+                else:
+                    existing_map.bili_tag_name = group.name
+                    existing_map.local_group_id = int(group.id)
+                    existing_map.synced_at = utcnow()
                 created += 1
-        if created:
+                custom_count += 1
+        if created or bound_existing:
             db.commit()
             plan = _compute_plan(db, client, mode)
 
@@ -325,6 +390,8 @@ def push(db: Session, mode: str = "append", dry_run: bool = False, run: SyncRun 
             "mode": mode,
             "backup": backup,
             "created_tags": created,
+            "bound_existing_tags": bound_existing,
+            "over_limit_groups": over_limit,
             "written_ups": written,
             "verified_ups": verified,
             "failed_ups": failed,
@@ -501,15 +568,31 @@ def push_overwrite(db: Session, dry_run: bool = False, run: SyncRun | None = Non
         db.commit()
 
         desired = _desired_by_tag(db, new_map)
-        skipped_cancelled: list[int] = []
+        desired_by_mid: dict[int, set[int]] = {}
         for tag_id, mids in desired.items():
-            ordered = sorted(mids)
+            for mid in mids:
+                desired_by_mid.setdefault(int(mid), set()).add(int(tag_id))
+
+        old_managed_scope = set(managed.values())
+        skipped_cancelled: list[int] = []
+        batches: dict[frozenset[int], list[int]] = {}
+        for mid in sorted(desired_by_mid):
+            try:
+                remote = user_tag_ids(db, int(mid), client=client)
+            except AccountCancelledError:
+                skipped_cancelled.append(int(mid))
+                continue
+            target = (remote - old_managed_scope) | desired_by_mid[mid]
+            target.discard(DEFAULT_TAG_ID)
+            if target:
+                batches.setdefault(frozenset(target), []).append(int(mid))
+
+        for target_set, ordered in batches.items():
+            target_tagids = sorted(target_set)
             for start in range(0, len(ordered), _WRITE_BATCH):
-                _write_chunk_skipping_cancelled(
-                    db, ordered[start : start + _WRITE_BATCH], [tag_id], client, skipped_cancelled
+                placed += _write_chunk_skipping_cancelled(
+                    db, ordered[start : start + _WRITE_BATCH], target_tagids, client, skipped_cancelled
                 )
-            placed += len(ordered)
-        placed -= len(skipped_cancelled)  # reported separately, never as placed
 
         _update_primary_tags(db)
         return {
@@ -627,3 +710,137 @@ def backup_native_groups(db: Session, client=None) -> dict:  # noqa: ANN001
     path = backups_dir / f"native_groups_{stamp}_{digest}.json"
     path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=1), encoding="utf-8")
     return {"path": str(path), "tags": len(tags), "complete": complete, "digest": digest}
+
+
+# ------------------------------------------------------- import & mapping
+
+
+def map_native_group(db: Session, bili_tag_id: int, local_group_id: int | None) -> dict:
+    """Manually bind or unbind a Bilibili custom tag (bili_tag_id > 0) to a local group."""
+    from app.errors import ApiError
+
+    if bili_tag_id <= 0:
+        raise ApiError(400, "invalid_tag", "默认分组与特别关注属于系统分组，不能绑定到本地分组")
+    row = db.query(NativeGroupMap).filter(NativeGroupMap.bili_tag_id == bili_tag_id).first()
+    if row is None:
+        raise ApiError(404, "not_found", "未找到该 Bilibili 原生分组，请先刷新远端分组")
+    local_name: str | None = None
+    if local_group_id is not None:
+        group = db.get(GroupLocal, local_group_id)
+        if group is None:
+            raise ApiError(404, "group_not_found", "目标本地分组不存在")
+        local_name = group.name
+        for other in db.query(NativeGroupMap).filter(NativeGroupMap.local_group_id == local_group_id).all():
+            if other.bili_tag_id != bili_tag_id:
+                other.local_group_id = None
+    row.local_group_id = local_group_id
+    row.synced_at = utcnow()
+    db.commit()
+    return {
+        "bili_tag_id": row.bili_tag_id,
+        "bili_tag_name": row.bili_tag_name,
+        "local_group_id": row.local_group_id,
+        "local_group_name": local_name,
+        "synced_at": row.synced_at,
+    }
+
+
+def import_remote_groups(db: Session) -> dict:
+    """Pull custom native groups and their members from Bilibili into local groups non-destructively."""
+    if not load_cookies(db):
+        return {"skipped": "not_logged_in", "imported_tags": 0, "created_groups": 0, "memberships_added": 0}
+
+    client = build_client(db)
+    try:
+        tags = list_tags(db, client=client)
+        custom_tags = [t for t in tags if int(t["bili_tag_id"]) > 0]
+        groups_by_id = {int(g.id): g for g in db.query(GroupLocal).all()}
+        groups_by_name = {g.name: g for g in groups_by_id.values()}
+        map_by_tid = {int(m.bili_tag_id): m for m in db.query(NativeGroupMap).all()}
+        ups_by_mid = {up.mid: up for up in db.query(UpUser).filter(UpUser.missing.is_(False)).all()}
+        existing_members = {
+            (int(gm.up_mid), int(gm.group_id))
+            for gm in db.query(GroupMember.up_mid, GroupMember.group_id).all()
+        }
+        next_sort = max((g.sort_order for g in groups_by_id.values()), default=-1) + 1
+
+        created_groups = 0
+        bound_groups = 0
+        added_memberships = 0
+        complete = True
+
+        for idx, tag in enumerate(custom_tags):
+            tag_id = int(tag["bili_tag_id"])
+            tag_name = str(tag["bili_tag_name"] or "").strip() or f"B站分组-{tag_id}"
+            map_row = map_by_tid.get(tag_id)
+            group: GroupLocal | None = None
+            if map_row and map_row.local_group_id and int(map_row.local_group_id) in groups_by_id:
+                group = groups_by_id[int(map_row.local_group_id)]
+            elif tag_name in groups_by_name:
+                group = groups_by_name[tag_name]
+            else:
+                group = GroupLocal(
+                    name=tag_name,
+                    color=_IMPORT_PALETTE[(len(groups_by_id) + idx) % len(_IMPORT_PALETTE)],
+                    sort_order=next_sort,
+                    description="从 Bilibili 原生分组导入",
+                )
+                next_sort += 1
+                db.add(group)
+                db.flush()
+                groups_by_id[int(group.id)] = group
+                groups_by_name[group.name] = group
+                created_groups += 1
+
+            # Ensure 1-to-1 native_group_map binding
+            for other in map_by_tid.values():
+                if other.bili_tag_id != tag_id and other.local_group_id == int(group.id):
+                    other.local_group_id = None
+            if map_row is None:
+                map_row = NativeGroupMap(
+                    bili_tag_id=tag_id,
+                    bili_tag_name=tag_name,
+                    local_group_id=int(group.id),
+                    synced_at=utcnow(),
+                )
+                db.add(map_row)
+                map_by_tid[tag_id] = map_row
+                bound_groups += 1
+            else:
+                if map_row.local_group_id != int(group.id):
+                    bound_groups += 1
+                map_row.bili_tag_name = tag_name
+                map_row.local_group_id = int(group.id)
+                map_row.synced_at = utcnow()
+
+            try:
+                mids, tag_complete = list_tag_users(db, tag_id, client=client)
+            except UpstreamParamError as exc:
+                if exc.code == 22104:
+                    continue
+                raise
+            complete = complete and tag_complete
+
+            for mid in mids:
+                up = ups_by_mid.get(int(mid))
+                if up is None:
+                    continue
+                pair = (int(mid), int(group.id))
+                if pair not in existing_members:
+                    db.add(GroupMember(up_mid=int(mid), group_id=int(group.id)))
+                    existing_members.add(pair)
+                    added_memberships += 1
+                if up.group_id is None:
+                    up.group_id = int(group.id)
+                up.native_tag_id = tag_id
+
+        db.commit()
+        return {
+            "imported_tags": len(custom_tags),
+            "created_groups": created_groups,
+            "bound_groups": bound_groups,
+            "memberships_added": added_memberships,
+            "complete": complete,
+        }
+    finally:
+        client.close()

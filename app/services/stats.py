@@ -270,34 +270,37 @@ def _weekday(db: Session, start_utc: str, end_utc: str) -> list[dict]:
 
 
 def _heatmap(db: Session, start: date, end: date, start_utc: str, end_utc: str, now: datetime) -> dict:
-    """C1: weekday (Mon..Sun rows) x hour (00..23 cols) grid, Shanghai wall
+    """C1: per-date (with weekday) x hour (00..23 cols) grid, Shanghai wall
     clock, record counts + estimated seconds per cell."""
     rows = (
         db.query(
-            _SH_WEEKDAY.label("wd"),
+            _SH_DAY.label("day"),
             _SH_HOUR.label("hour"),
             func.count().label("views"),
             func.coalesce(func.sum(_WATCH_SECONDS), 0).label("seconds"),
         )
         .filter(WatchHistory.view_at >= start_utc, WatchHistory.view_at < end_utc)
-        .group_by("wd", "hour")
+        .group_by("day", "hour")
         .all()
     )
-    counts = {(str(wd), int(hour)): (int(v), int(s)) for wd, hour, v, s in rows}
+    counts = {
+        (str(d), int(hour)): (int(v), int(s))
+        for d, hour, v, s in rows
+        if d is not None and str(hour).isdigit()
+    }
     today = _sh_tz_now(now)
     days = []
     day = start
     while day < end:
-        sql_idx = _WEEKDAY_SQL_ORDER[day.weekday()]
+        day_str = format_date(day)
         past = day <= today
         hours = []
         for hour in range(24):
-            views, seconds = counts.get((sql_idx, hour), (0, 0))
-            # multi-week ranges aggregate by weekday; single weeks are per-date.
+            views, seconds = counts.get((day_str, hour), (0, 0))
             hours.append({"views": views if past else None, "seconds": seconds if past else None})
         days.append(
             {
-                "date": format_date(day),
+                "date": day_str,
                 "weekday": day.weekday(),
                 "hours": hours,
             }

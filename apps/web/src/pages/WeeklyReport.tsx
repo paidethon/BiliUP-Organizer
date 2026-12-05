@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Badge, Button, Card, EmptyState, ErrorState, Select, Spinner } from "../components/ui";
+import { Badge, Button, Card, EmptyState, ErrorState, Modal, Select, Spinner } from "../components/ui";
 import { ChartCard } from "../components/charts/ChartCard";
 import {
   compareBarOption,
@@ -17,7 +17,9 @@ import {
   weekdayBarOption,
 } from "../components/charts/options";
 import {
+  api,
   weeklyApi,
+  type Group,
   type RangeStats,
   type WeeklyReportDetail,
   type WeekInfo,
@@ -50,6 +52,7 @@ export default function WeeklyReport() {
   const [heatMode, setHeatMode] = useState<"views" | "seconds">("views");
   const [dailyMode, setDailyMode] = useState<"daily" | "cumulative">("daily");
   const [message, setMessage] = useState<string | null>(null);
+  const [previewHtml, setPreviewHtml] = useState<string | null>(null);
 
   const dateParam = params.get("date") || undefined;
   const revParam = params.get("rev") || undefined;
@@ -91,6 +94,11 @@ export default function WeeklyReport() {
     queryFn: () => weeklyApi.archives(),
   });
 
+  const groupsQuery = useQuery({
+    queryKey: ["groups"],
+    queryFn: () => api<Group[]>("/groups"),
+  });
+
   const shownStats: Partial<RangeStats> | undefined = revId ? archive.data?.stats : stats.data;
   const shownReport: WeeklyReportDetail | undefined = revId ? archive.data : undefined;
 
@@ -102,8 +110,13 @@ export default function WeeklyReport() {
     mutationFn: (save: boolean) => weeklyApi.generate(weekStart!, save),
     onSuccess: (res) => {
       invalidateAll();
-      setMessage(res.saved ? `已保存周报 r${res.report.revision}` : "预览已生成（未保存）");
-      if (res.saved) setUrl({ rev: String(res.report.id) });
+      if (res.saved) {
+        setMessage(`已保存周报 r${res.report.revision}`);
+        setUrl({ rev: String(res.report.id) });
+      } else {
+        setMessage("预览已生成（未保存）");
+        if (res.report.html) setPreviewHtml(res.report.html);
+      }
     },
     onError: (e) => setMessage(`生成失败：${e.message}`),
   });
@@ -143,6 +156,16 @@ export default function WeeklyReport() {
 
   const goHistory = (patch: Record<string, string>) => {
     navigate(`/history?${new URLSearchParams(patch).toString()}`);
+  };
+
+  const goHistoryByGroupName = (name: string) => {
+    if (!weekStart || !weekEnd || !name) return;
+    const matched = (groupsQuery.data ?? []).find((g) => g.name === name);
+    if (matched) {
+      goHistory({ start: weekStart, end: weekEnd, group_id: String(matched.id) });
+    } else {
+      goHistory({ start: weekStart, end: weekEnd, q: name });
+    }
   };
 
   if (week.isLoading) return <Spinner />;
@@ -233,12 +256,14 @@ export default function WeeklyReport() {
           {archives.data && archives.data.weeks.length > 0 && (
             <Select
               aria-label="查看历史归档"
-              value={revParam ?? ""}
+              value={
+                revId && shownReport?.period_start ? `${shownReport.period_start}|${revId}` : ""
+              }
               onChange={(e) => {
                 const value = e.target.value;
                 if (value) {
-                  const [period, revision] = value.split("|");
-                  setUrl({ date: period, rev: revision });
+                  const [period, archiveId] = value.split("|");
+                  setUrl({ date: period, rev: archiveId });
                 } else {
                   setUrl({ rev: undefined });
                 }
@@ -246,8 +271,8 @@ export default function WeeklyReport() {
             >
               <option value="">实时数据（当前选择周）</option>
               {archives.data.weeks.map((w) => (
-                <option key={`${w.period_start}-${w.revision}`} value={`${w.period_start}|${w.revision}`}>
-                  {w.period_start} ~ {w.period_end_exclusive}（r{w.revision}）
+                <option key={`${w.period_start}-${w.id}`} value={`${w.period_start}|${w.id}`}>
+                  {w.period_start} ~ {w.period_end_exclusive}（r{w.latest_revision ?? w.revision}）
                 </option>
               ))}
             </Select>
@@ -341,10 +366,12 @@ export default function WeeklyReport() {
               stats={shownStats}
               dailyMode={dailyMode}
               setDailyMode={setDailyMode}
-              onDayClick={(date) =>
-                goHistory({ start: date, end: toISODate(addDays(new Date(`${date}T00:00:00`), 1)) })
-              }
-              onGroupClick={(name) => weekStart && weekEnd && goHistory({ start: weekStart, end: weekEnd, q: name })}
+              onDayClick={(date) => {
+                const [y, m, d] = date.split("-").map(Number);
+                const startObj = new Date(y, m - 1, d);
+                goHistory({ start: date, end: toISODate(addDays(startObj, 1)) });
+              }}
+              onGroupClick={goHistoryByGroupName}
             />
           )}
           {tab === "habit" && (
@@ -353,12 +380,20 @@ export default function WeeklyReport() {
               heatMode={heatMode}
               setHeatMode={setHeatMode}
               onCellClick={(weekday, hour) => {
-                const monday = weekStart ? new Date(`${weekStart}T00:00:00`) : mondayOf(new Date());
-                goHistory({
-                  start: toISODate(addDays(monday, weekday)),
-                  end: toISODate(addDays(monday, weekday + 1)),
-                  hour: String(hour),
-                });
+                const [y, m, d] = (weekStart ?? toISODate(mondayOf(new Date()))).split("-").map(Number);
+                const monday = new Date(y, m - 1, d);
+                const patch: Record<string, string> = {};
+                if (weekday !== null) {
+                  patch.start = toISODate(addDays(monday, weekday));
+                  patch.end = toISODate(addDays(monday, weekday + 1));
+                } else if (weekStart && weekEnd) {
+                  patch.start = weekStart;
+                  patch.end = weekEnd;
+                }
+                if (hour !== null) {
+                  patch.hour = String(hour);
+                }
+                goHistory(patch);
               }}
             />
           )}
@@ -370,10 +405,10 @@ export default function WeeklyReport() {
               onUpClick={(mid) =>
                 weekStart && weekEnd && goHistory({ start: weekStart, end: weekEnd, up_mid: String(mid) })
               }
-              onGroupClick={(name) => weekStart && weekEnd && goHistory({ start: weekStart, end: weekEnd, q: name })}
+              onGroupClick={goHistoryByGroupName}
               onUncoveredClick={(mids) => {
                 setMessage(
-                  `未覆盖 UP（前 10 个 mid）：${mids.slice(0, 10).join("、")} —— 可在关注列表中搜索查看`
+                  `未覆盖 UP（前 10 个 mid）：${mids.slice(0, 10).join("、")} —— 可在关注列表中搜索查看`,
                 );
               }}
             />
@@ -386,6 +421,22 @@ export default function WeeklyReport() {
           )}
         </>
       )}
+
+      <Modal
+        open={Boolean(previewHtml)}
+        onClose={() => setPreviewHtml(null)}
+        title="周报邮件 / 静态版预览"
+        wide
+      >
+        {previewHtml && (
+          <iframe
+            title="周报 HTML 预览"
+            srcDoc={previewHtml}
+            sandbox=""
+            className="w-full h-[72vh] rounded-xl border border-slate-700 bg-white"
+          />
+        )}
+      </Modal>
     </div>
   );
 }
@@ -582,7 +633,7 @@ function HabitTab({
   stats: Partial<RangeStats>;
   heatMode: "views" | "seconds";
   setHeatMode: (m: "views" | "seconds") => void;
-  onCellClick: (weekday: number, hour: number) => void;
+  onCellClick: (weekday: number | null, hour: number | null) => void;
 }) {
   const heatmap = stats.heatmap;
   const hourly = stats.hourly ?? [];
@@ -626,7 +677,7 @@ function HabitTab({
         metric="全天 24 小时记录数（上海时间）"
         hint="点击柱形查看该小时明细"
         optionFactory={(theme) => hourlyBarOption(theme, hourly)}
-        onPointClick={(p) => onCellClick(0, p.dataIndex)}
+        onPointClick={(p) => onCellClick(null, p.dataIndex)}
         table={{
           columns: [{ label: "小时" }, { label: "记录数", align: "right" }],
           rows: hourly.map((v, h) => [String(h).padStart(2, "0"), v]),
@@ -636,7 +687,7 @@ function HabitTab({
         title="星期分布"
         metric="一周内各星期的记录数（热力图的辅助视图）"
         optionFactory={(theme) => weekdayBarOption(theme, weekday)}
-        onPointClick={(p) => onCellClick(p.dataIndex, 0)}
+        onPointClick={(p) => onCellClick(p.dataIndex, null)}
         table={{
           columns: [{ label: "星期" }, { label: "记录数", align: "right" }],
           rows: weekday.map((w) => [w.label, w.value]),

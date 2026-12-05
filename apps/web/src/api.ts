@@ -15,6 +15,24 @@ function csrfToken(): string {
   return match ? decodeURIComponent(match[1]) : "";
 }
 
+function parseErrorPayload(payload: unknown, status: number): ApiError {
+  if (payload && typeof payload === "object") {
+    const err = (payload as { error?: { code?: string; message?: string } }).error;
+    if (err?.message) {
+      return new ApiError(err.code ?? "unknown", err.message, status);
+    }
+    const detail = (payload as { detail?: unknown }).detail;
+    if (typeof detail === "string" && detail) {
+      return new ApiError("http_error", detail, status);
+    }
+    if (Array.isArray(detail) && detail.length > 0) {
+      const first = detail[0] as { msg?: string };
+      if (first?.msg) return new ApiError("validation_error", first.msg, status);
+    }
+  }
+  return new ApiError("unknown", `HTTP ${status}`, status);
+}
+
 export async function api<T = unknown>(
   path: string,
   options: { method?: string; body?: unknown; query?: Record<string, string | number | undefined> } = {},
@@ -36,8 +54,32 @@ export async function api<T = unknown>(
   const contentType = res.headers.get("content-type") ?? "";
   const payload = contentType.includes("application/json") ? await res.json() : await res.text();
   if (!res.ok) {
-    const err = (payload as { error?: { code?: string; message?: string } })?.error;
-    throw new ApiError(err?.code ?? "unknown", err?.message ?? `HTTP ${res.status}`, res.status);
+    if (
+      res.status === 401 &&
+      !path.startsWith("/auth/me") &&
+      !path.startsWith("/auth/login") &&
+      !path.startsWith("/auth/status")
+    ) {
+      window.dispatchEvent(new CustomEvent("biliup:unauthorized"));
+    }
+    throw parseErrorPayload(payload, res.status);
+  }
+  return payload as T;
+}
+
+export async function apiFormData<T = unknown>(path: string, formData: FormData): Promise<T> {
+  const url = new URL(`/api/v1${path}`, window.location.origin);
+  const res = await fetch(url.toString(), {
+    method: "POST",
+    headers: { "X-CSRF-Token": csrfToken() },
+    credentials: "same-origin",
+    body: formData,
+  });
+  const contentType = res.headers.get("content-type") ?? "";
+  const payload = contentType.includes("application/json") ? await res.json() : await res.text();
+  if (!res.ok) {
+    if (res.status === 401) window.dispatchEvent(new CustomEvent("biliup:unauthorized"));
+    throw parseErrorPayload(payload, res.status);
   }
   return payload as T;
 }
@@ -172,6 +214,56 @@ export interface SyncRun {
   error: string | null;
 }
 
+export interface NativeGroupMapItem {
+  bili_tag_id: number;
+  bili_tag_name: string;
+  local_group_id: number | null;
+  synced_at: string | null;
+}
+
+export interface FeedItem {
+  id: number;
+  name: string;
+  token: string;
+  group_id: number | null;
+  group_name?: string | null;
+  max_items: number;
+  created_at: string;
+}
+
+export interface BackupItem {
+  id: number;
+  filename: string;
+  size_bytes: number;
+  kind: string;
+  note: string;
+  created_at: string;
+}
+
+export interface AuditItem {
+  id: number;
+  at: string;
+  actor: string;
+  action: string;
+  entity_type: string | null;
+  entity_id: string | null;
+  detail_json: string | null;
+}
+
+export interface StatsSummary {
+  total_ups: number;
+  grouped_ups: number;
+  ungrouped_ups: number;
+  missing_ups: number;
+  stale_ups: number;
+  groups: number;
+  open_reminders: number;
+  pending_suggestions: number;
+  videos_tracked: number;
+  last_sync: string | null;
+  login_status: string;
+}
+
 export interface NativePlan {
   mode: string;
   dry_run: boolean;
@@ -285,7 +377,6 @@ export interface RangeStats {
   daily: DayPoint[];
   hourly: number[];
   weekday: Array<{ label: string; value: number }>;
-  // extras
   duration_buckets?: { buckets: BucketPoint[]; unknown: number };
   completion_buckets?: { buckets: BucketPoint[]; unknown: number };
   tname_top?: Array<{ name: string; views: number }>;
@@ -320,12 +411,13 @@ export interface WeeklyReportMeta {
   period_start: string | null;
   period_end_exclusive: string | null;
   revision: number;
-  is_legacy: boolean;
+  latest_revision?: number;
+  is_legacy?: boolean;
   status: string;
-  generated_at: string | null;
+  generated_at?: string | null;
   generated_at_shanghai: string | null;
-  send_status: string | null;
-  sent_at: string | null;
+  send_status?: string | null;
+  sent_at?: string | null;
   views?: number | null;
 }
 
@@ -335,6 +427,7 @@ export interface WeeklyReportDetail extends WeeklyReportMeta {
   metrics_version: string;
   data_cutoff: string | null;
   stats: Partial<RangeStats>;
+  html?: string;
   ai_text: string | null;
 }
 
@@ -430,4 +523,27 @@ export function nativePushPlan(mode: "append" | "replace") {
 
 export function nativePushRun(mode: "append" | "replace") {
   return api<SyncRun>("/bilibili/native-groups/push-run", { method: "POST", body: { mode } });
+}
+
+export function nativeImportGroups() {
+  return api<{
+    ok: boolean;
+    imported_tags: number;
+    created_groups: number;
+    bound_groups?: number;
+    memberships_added: number;
+    complete?: boolean;
+    skipped?: string;
+  }>("/bilibili/native-groups/import", { method: "POST" });
+}
+
+export function nativeSyncRemoteTags() {
+  return api<NativeGroupMapItem[]>("/bilibili/native-groups/sync", { method: "POST" });
+}
+
+export function nativeMapGroup(biliTagId: number, localGroupId: number | null) {
+  return api<{ ok: boolean; bili_tag_id: number; local_group_id: number | null }>(
+    `/bilibili/native-groups/${biliTagId}/map`,
+    { method: "PUT", body: { local_group_id: localGroupId } },
+  );
 }

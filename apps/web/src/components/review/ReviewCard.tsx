@@ -92,7 +92,7 @@ export function ReviewCard({
     >
       <div role="cell" className="space-y-2.5">
         <div className="flex items-start gap-3">
-          {actionable && s.status === "pending" && (
+          {actionable && (s.status === "pending" || s.status === "unclassifiable") && (
             <input
               type="checkbox"
               className="mt-1.5"
@@ -181,17 +181,19 @@ export function ReviewCard({
             {s.model || "—"}
             {s.provider ? ` · ${s.provider}` : ""}
           </span>
-          {actionable && s.status === "pending" && (
+          {actionable && (s.status === "pending" || s.status === "unclassifiable") && (
             <div className="ml-auto flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() => onDecide(s.id, "accept")}
-                aria-label={`通过 ${name} 的建议`}
-                className="px-2 py-1 rounded-lg text-xs bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
-              >
-                通过
-              </button>
+              {s.status === "pending" && s.suggested_group_name && (
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => onDecide(s.id, "accept")}
+                  aria-label={`通过 ${name} 的建议`}
+                  className="px-2 py-1 rounded-lg text-xs bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
+                >
+                  通过
+                </button>
+              )}
               <button
                 type="button"
                 disabled={disabled}
@@ -199,7 +201,7 @@ export function ReviewCard({
                 aria-label={`修改并接受 ${name} 的建议`}
                 className="px-2 py-1 rounded-lg text-xs bg-indigo-500/15 text-indigo-300 hover:bg-indigo-500/25 disabled:opacity-50"
               >
-                修改并接受
+                {s.status === "unclassifiable" ? "手动指定分组" : "修改并接受"}
               </button>
               <button
                 type="button"
@@ -210,15 +212,17 @@ export function ReviewCard({
               >
                 跳过
               </button>
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() => onDecide(s.id, "unclassifiable")}
-                aria-label={`标记 ${name} 无法判断`}
-                className="px-2 py-1 rounded-lg text-xs bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 disabled:opacity-50"
-              >
-                无法判断
-              </button>
+              {s.status === "pending" && (
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => onDecide(s.id, "unclassifiable")}
+                  aria-label={`标记 ${name} 无法判断`}
+                  className="px-2 py-1 rounded-lg text-xs bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 disabled:opacity-50"
+                >
+                  无法判断
+                </button>
+              )}
               <button
                 type="button"
                 disabled={disabled}
@@ -236,7 +240,7 @@ export function ReviewCard({
       <Modal open={editOpen} title={`修改并接受 — ${name}`} onClose={() => setEditOpen(false)}>
         <div className="space-y-3">
           <p className="text-xs text-slate-400">
-            先按建议通过，再用下方修改覆盖：主分类会更新为所选分组，标签会追加到该 UP 主。
+            直接将所选分类与标签原子写入该 UP 主（不会先应用原错误建议）。
           </p>
           <div className="space-y-1">
             <label htmlFor="edit-group" className="text-xs text-slate-400">

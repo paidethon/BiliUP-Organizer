@@ -34,10 +34,7 @@ from app.models import (
 
 log = logging.getLogger(__name__)
 
-_IDX_UP_VIEW = Index("ix_watch_history_up_view", WatchHistory.up_mid, WatchHistory.view_at)
-_IDX_BVID = Index("ix_watch_history_bvid", WatchHistory.bvid)
 _IDX_WEEKLY_PERIOD = Index("ix_weekly_reports_period", WeeklyReport.period_start)
-_UQ_BVID_VIEWAT = Index("uq_watch_history_bvid_viewat", WatchHistory.bvid, WatchHistory.view_at, unique=True)
 _LEGACY_KEY = "weekly_report:latest"
 
 
@@ -47,19 +44,9 @@ def upgrade(engine: Engine) -> None:
         engine,
         tables=[WeeklyReport.__table__, UpProfile.__table__, WatchAuthor.__table__],
     )
-    existing_wh = {idx["name"] for idx in inspector.get_indexes("watch_history")}
-    existing_weekly = {idx["name"] for idx in inspector.get_indexes("weekly_reports")}
-    if "ix_watch_history_up_view" not in existing_wh:
-        _IDX_UP_VIEW.create(engine)
-    if "ix_watch_history_bvid" not in existing_wh:
-        _IDX_BVID.create(engine)
-    if "ix_weekly_reports_period" not in existing_weekly:
-        _IDX_WEEKLY_PERIOD.create(engine)
-    if "uq_watch_history_bvid_viewat" not in existing_wh:
-        _UQ_BVID_VIEWAT.create(engine)
 
     with Session(engine) as session:
-        # dedup to the unique (bvid, view_at) key: lowest id per pair wins
+        # dedup BEFORE creating uq_watch_history_bvid_viewat: lowest id per pair wins
         min_ids = (
             select(func.min(WatchHistory.id))
             .group_by(WatchHistory.bvid, WatchHistory.view_at)
@@ -73,6 +60,16 @@ def upgrade(engine: Engine) -> None:
         if removed:
             log.info("removed %d duplicate watch_history rows (bvid+view_at)", removed)
         session.commit()
+
+    inspector = inspect(engine)
+    existing_wh = {idx["name"] for idx in inspector.get_indexes("watch_history")}
+    existing_weekly = {idx["name"] for idx in inspector.get_indexes("weekly_reports")}
+    wh_indexes = {idx.name: idx for idx in WatchHistory.__table__.indexes}
+    for idx_name in ("ix_watch_history_up_view", "ix_watch_history_bvid", "uq_watch_history_bvid_viewat"):
+        if idx_name not in existing_wh and idx_name in wh_indexes:
+            wh_indexes[idx_name].create(engine)
+    if "ix_weekly_reports_period" not in existing_weekly:
+        _IDX_WEEKLY_PERIOD.create(engine)
 
     _migrate_legacy_report(engine)
 

@@ -5,6 +5,12 @@ import { EmptyState, ErrorState, Spinner } from "../components/ui";
 import { SectionCard } from "../components/settings/SectionCard";
 import { AppearanceSection } from "../components/settings/AppearanceSection";
 import {
+  AccountSecuritySection,
+  AuditLogSection,
+  BackupsManagementSection,
+  FeedsManagementSection,
+} from "../components/settings/OperationsSections";
+import {
   AiSectionForm,
   LumirssSectionForm,
   RemindersSectionForm,
@@ -96,6 +102,18 @@ export default function Settings() {
           </SectionCard>
           <SectionCard title="同步" description="B 站数据同步频率与观看历史抓取">
             <SyncSectionForm value={data.sync} {...formProps("sync")} />
+          </SectionCard>
+          <SectionCard title="RSS / Atom 订阅源" description="生成私密 Token 订阅链接，按分组在任意阅读器订阅 UP 更新">
+            <FeedsManagementSection />
+          </SectionCard>
+          <SectionCard title="数据备份与恢复" description="SQLite 在线快照备份、下载与完整性校验恢复">
+            <BackupsManagementSection />
+          </SectionCard>
+          <SectionCard title="操作审计日志" description="查看同步、批量整理、分组与设置变更审计轨迹">
+            <AuditLogSection />
+          </SectionCard>
+          <SectionCard title="账号与系统信息" description="修改本地管理员密码及查看运行环境状态">
+            <AccountSecuritySection />
           </SectionCard>
         </div>
       )}

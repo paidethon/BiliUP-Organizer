@@ -15,6 +15,7 @@ from fastapi import APIRouter, Query
 from sqlalchemy import func, or_
 
 from app.api.deps import CurrentAdmin, DbSession
+from app.errors import bad_request
 from app.models import GroupMember, UpUser, WatchHistory
 from app.services.settings_store import get_section_raw
 from app.services.up_profiles import resolve_names
@@ -43,9 +44,7 @@ def history_summary(
     if start and end:
         start_day, end_day = parse_date(start), parse_date(end)
         if start_day is None or end_day is None or end_day <= start_day:
-            from fastapi import HTTPException
-
-            raise HTTPException(status_code=400, detail="invalid range")
+            raise bad_request("invalid range")
     else:
         end_day = today
         start_day = today - timedelta(days=30)
@@ -138,9 +137,7 @@ def list_history(
         start_day = parse_date(start) or (datetime.now(UTC).date() - timedelta(days=30))
         end_day = parse_date(end) or datetime.now(UTC).date()
         if end_day <= start_day:
-            from fastapi import HTTPException
-
-            raise HTTPException(status_code=400, detail="end must be after start")
+            raise bad_request("end must be after start")
         start_utc, end_utc = date_range_utc(start_day, end_day)
         query = query.filter(WatchHistory.view_at >= start_utc, WatchHistory.view_at < end_utc)
     if hour is not None:

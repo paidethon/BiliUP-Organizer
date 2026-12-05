@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, type Reminder } from "../api";
 import { Badge, Button, EmptyState, ErrorState, Spinner } from "../components/ui";
@@ -98,6 +99,12 @@ export default function Reminders() {
               {errText(ackAllMutation.error ?? scanMutation.error ?? ackMutation.error, "操作失败")}
             </span>
           )}
+          <Link
+            to="/reminders-config"
+            className="px-3 py-1.5 rounded-[var(--lumi-radius-sm)] text-sm border border-slate-700/80 text-slate-300 hover:bg-white/5"
+          >
+            规则阈值配置
+          </Link>
           <Button variant="ghost" onClick={() => scanMutation.mutate()} disabled={scanMutation.isPending} aria-label="立即扫描提醒规则">
             {scanMutation.isPending ? "扫描中…" : "立即扫描"}
           </Button>
@@ -160,9 +167,17 @@ export default function Reminders() {
                     <h2 className="text-sm font-medium">{r.title}</h2>
                   </div>
                   {r.body && <p className="mt-1.5 text-xs text-slate-400 whitespace-pre-wrap break-words">{r.body}</p>}
-                  <p className="mt-1.5 text-xs text-slate-500" title={formatDate(r.created_at)}>
-                    {relativeTime(r.created_at)}
-                    {r.status !== "open" && <span className="ml-2 text-slate-600">（已读）</span>}
+                  <p className="mt-1.5 text-xs text-slate-500 flex items-center gap-2 flex-wrap" title={formatDate(r.created_at)}>
+                    <span>{relativeTime(r.created_at)}</span>
+                    {r.status !== "open" && <span className="text-slate-600">（已读）</span>}
+                    {r.entity_type === "up_user" && r.entity_id && (
+                      <Link
+                        to={`/followings?q=${encodeURIComponent(r.title.match(/「([^」]+)」/)?.[1] ?? r.entity_id)}`}
+                        className="text-indigo-300 hover:underline"
+                      >
+                        定位该 UP →
+                      </Link>
+                    )}
                   </p>
                 </div>
                 {r.status === "open" && (

@@ -2,10 +2,9 @@ import { useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { Group, UpUser } from "../../api";
 import { Badge, EmptyState, ErrorState } from "../ui";
-import { GroupBadge, StatusLabelBadge, TagBadge, UpAvatar, daysSince, relativeTime } from "./helpers";
+import { GroupBadge, StatusLabelBadge, TagBadge, UpAvatar, daysSince, parseDate, relativeTime } from "./helpers";
 import type { DisplayMode } from "./useFollowingsUrl";
 
-/** 虚拟滚动行高（固定值，与 estimateSize 一致）。 */
 const ROW_HEIGHT = 64;
 const OVERSCAN = 8;
 const COLS = 8;
@@ -20,7 +19,6 @@ export interface FollowingsTableProps {
   pageSize: number;
   mode: DisplayMode;
   selected: Set<number>;
-  /** 全选筛选结果模式：勾选态 = 筛选全集 − excluded。 */
   selectAllFiltered: boolean;
   excluded: Set<number>;
   filtersActive: boolean;
@@ -32,8 +30,8 @@ export interface FollowingsTableProps {
 }
 
 function snoozeActive(up: UpUser): boolean {
-  if (!up.snoozed_until) return false;
-  return new Date(up.snoozed_until.replace(" ", "T")).getTime() > Date.now();
+  const until = parseDate(up.snoozed_until);
+  return until != null && until.getTime() > Date.now();
 }
 
 function groupsOf(groups: Group[], up: UpUser): Group[] {
@@ -65,11 +63,10 @@ function TableRow({
   const visibleTags = tags.slice(0, MAX_TAG_BADGES);
   const extraTags = tags.slice(MAX_TAG_BADGES);
   const statuses = up.status_labels ?? [];
-  const hasFlag =
-    up.missing || up.blacklisted || snoozeActive(up) || statuses.length > 0;
+  const hasFlag = up.missing || up.blacklisted || snoozeActive(up) || statuses.length > 0;
 
   return (
-    <tr className="border-b border-slate-800/60 hover:bg-white/[0.03] h-16">
+    <tr className="border-b border-slate-800/60 hover:bg-white/[0.03] h-16 transition-colors">
       <td className="px-3 py-2">
         <input
           type="checkbox"
@@ -79,12 +76,17 @@ function TableRow({
         />
       </td>
       <td className="px-3 py-2">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0">
           <UpAvatar face={up.face} uname={up.uname} />
-          <div className="min-w-0 max-w-[220px]">
-            <p className="truncate font-medium" title={up.uname}>
+          <div className="min-w-0 max-w-[230px]">
+            <button
+              type="button"
+              onClick={() => onDetail(up.mid)}
+              className="truncate block max-w-full text-left font-medium hover:text-indigo-300 transition-colors"
+              title={up.uname}
+            >
               {up.uname}
-            </p>
+            </button>
             {up.sign && (
               <p className="truncate text-xs text-slate-500" title={up.sign}>
                 {up.sign}
@@ -94,7 +96,7 @@ function TableRow({
         </div>
       </td>
       <td className="px-3 py-2">
-        <div className="flex flex-wrap items-center gap-1 max-w-[200px]">
+        <div className="flex flex-wrap items-center gap-1 max-w-[220px]">
           {upGroups.map((g) => (
             <GroupBadge key={g.id} color={g.color} name={g.name} />
           ))}
@@ -112,7 +114,7 @@ function TableRow({
       <td className="px-3 py-2 whitespace-nowrap">
         {up.last_video_at ? (
           <span title={up.last_video_title ?? undefined}>
-            <span className={stale ? "text-amber-400" : "text-slate-300"}>{relativeTime(up.last_video_at)}</span>
+            <span className={stale ? "text-amber-300" : "text-slate-300"}>{relativeTime(up.last_video_at)}</span>
             <span className="text-xs text-slate-500 ml-1">（{days ?? "?"} 天前）</span>
           </span>
         ) : (
@@ -122,7 +124,7 @@ function TableRow({
       <td className="px-3 py-2 whitespace-nowrap text-slate-300">
         {up.last_watched_at ? relativeTime(up.last_watched_at) : <span className="text-slate-500">从未</span>}
       </td>
-      <td className="px-3 py-2 text-slate-300">{up.watched_count}</td>
+      <td className="px-3 py-2 text-slate-300 tabular-nums">{up.watched_count}</td>
       <td className="px-3 py-2">
         <div className="flex flex-wrap gap-1 max-w-[200px]">
           {up.missing && <Badge tone="danger">已取关</Badge>}
@@ -192,6 +194,7 @@ export function FollowingsTable(props: FollowingsTableProps) {
   const bottomPad =
     virtualRows.length > 0 ? rowVirtualizer.getTotalSize() - (lastVirtual.start + lastVirtual.size) : 0;
   const showSkeleton = loading && items.length === 0;
+  const fallbackSlice = virtualized && virtualRows.length === 0 && !showSkeleton ? items.slice(0, 15) : [];
 
   return (
     <div className="surface overflow-hidden">
@@ -199,7 +202,7 @@ export function FollowingsTable(props: FollowingsTableProps) {
         ref={virtualized ? scrollRef : undefined}
         role="region"
         aria-label="关注列表"
-        className={virtualized ? "overflow-auto max-h-[65vh]" : "overflow-x-auto"}
+        className={virtualized ? "overflow-auto max-h-[66vh]" : "overflow-x-auto"}
       >
         <table className="w-full text-sm min-w-[860px]">
           <caption className="sr-only">关注 UP 主列表</caption>
@@ -207,7 +210,7 @@ export function FollowingsTable(props: FollowingsTableProps) {
             <tr className="text-left text-xs text-slate-400 border-b border-slate-700/60">
               <th
                 scope="col"
-                className={`px-3 py-2 w-10 ${virtualized ? "sticky top-0 z-10 bg-slate-900" : ""}`}
+                className={`px-3 py-2.5 w-10 ${virtualized ? "sticky top-0 z-10 bg-[var(--lumi-surface)]" : ""}`}
               >
                 <input
                   type="checkbox"
@@ -216,11 +219,13 @@ export function FollowingsTable(props: FollowingsTableProps) {
                   aria-label={virtualized ? "全选当前结果" : "全选本页"}
                 />
               </th>
-              {["UP 主", "分组", "最近投稿", "最近观看", "已看", "状态", "操作"].map((label, i) => (
+              {["UP 主", "分组与标签", "最近投稿", "最近观看", "已看", "状态", "操作"].map((label, i) => (
                 <th
                   key={label}
                   scope="col"
-                  className={`px-3 py-2 ${i === 4 ? "w-20" : ""} ${virtualized ? "sticky top-0 z-10 bg-slate-900" : ""}`}
+                  className={`px-3 py-2.5 font-medium ${i === 4 ? "w-20" : ""} ${
+                    virtualized ? "sticky top-0 z-10 bg-[var(--lumi-surface)]" : ""
+                  }`}
                 >
                   {label}
                 </th>
@@ -243,9 +248,9 @@ export function FollowingsTable(props: FollowingsTableProps) {
               <tr>
                 <td colSpan={COLS}>
                   {filtersActive || page > 1 ? (
-                    <EmptyState title="没有符合条件的关注" hint="试试调整筛选条件，或回到第一页" />
+                    <EmptyState title="没有符合条件的关注" hint="试试调整筛选条件，或点击右上角重置筛选" />
                   ) : (
-                    <EmptyState title="还没有关注数据" hint="先执行一次同步，把 B 站关注列表同步过来" />
+                    <EmptyState title="还没有关注数据" hint="先在仪表盘登录 B 站并执行一次同步" />
                   )}
                 </td>
               </tr>
@@ -264,7 +269,17 @@ export function FollowingsTable(props: FollowingsTableProps) {
                 />
               );
             })}
-            {virtualRows.length === 0 &&
+            {fallbackSlice.map((up) => (
+              <TableRow
+                key={up.mid}
+                up={up}
+                checked={isChecked(up.mid)}
+                groups={groups}
+                onToggle={props.onToggle}
+                onDetail={props.onDetail}
+              />
+            ))}
+            {!virtualized &&
               !showSkeleton &&
               items.map((up) => (
                 <TableRow
@@ -281,8 +296,8 @@ export function FollowingsTable(props: FollowingsTableProps) {
         </table>
       </div>
       {mode === "paged" ? (
-        <div className="flex items-center justify-between px-3 py-2 border-t border-slate-700/60 text-xs text-slate-400">
-          <span>
+        <div className="flex items-center justify-between px-3.5 py-2.5 border-t border-slate-700/60 text-xs text-slate-400">
+          <span className="tabular-nums">
             共 {total} 条 · 第 {page} / {totalPages} 页
           </span>
           <div className="flex gap-2">
@@ -291,7 +306,7 @@ export function FollowingsTable(props: FollowingsTableProps) {
               disabled={page <= 1}
               onClick={() => props.onPageChange(page - 1)}
               aria-label="上一页"
-              className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40"
+              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 transition-colors"
             >
               上一页
             </button>
@@ -300,7 +315,7 @@ export function FollowingsTable(props: FollowingsTableProps) {
               disabled={page >= totalPages}
               onClick={() => props.onPageChange(page + 1)}
               aria-label="下一页"
-              className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40"
+              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 transition-colors"
             >
               下一页
             </button>
@@ -308,10 +323,10 @@ export function FollowingsTable(props: FollowingsTableProps) {
         </div>
       ) : (
         <div
-          className="px-3 py-2 border-t border-slate-700/60 text-xs text-slate-400"
+          className="px-3.5 py-2.5 border-t border-slate-700/60 text-xs text-slate-400 tabular-nums"
           style={{ backgroundColor: "color-mix(in srgb, var(--lumi-surface) 94%, transparent)" }}
         >
-          共 {total} 个 UP 主 · 已全部显示
+          共 {total} 个 UP 主 · 已全部显示（虚拟滚动）
         </div>
       )}
     </div>

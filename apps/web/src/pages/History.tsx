@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
-import { api, historyApi, type HistoryItem } from "../api";
+import { api, historyApi, type Group, type HistoryItem } from "../api";
 import { Badge, Card, EmptyState, ErrorState, Input, Select, Spinner } from "../components/ui";
 import { ChartCard } from "../components/charts/ChartCard";
 import { dailyBarOption, hBarOption } from "../components/charts/options";
-import { formatDateTimeShanghai, humanDuration, relativeTime } from "../lib/time";
+import { addDays, formatDateTimeShanghai, humanDuration, relativeTime, toISODate } from "../lib/time";
 
 const PAGE_SIZE = 50;
 
@@ -20,10 +20,28 @@ function formatProgress(seconds: number | null): string {
   return `${Math.round(seconds / 60)} 分钟`;
 }
 
+function parseLocalDay(isoDay: string): Date | null {
+  const parts = isoDay.split("-").map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
+  return new Date(parts[0], parts[1] - 1, parts[2], 0, 0, 0, 0);
+}
+
+/** end filter is exclusive; the date input shows the inclusive last day in pure calendar arithmetic. */
+function endDateInput(exclusive: string): string {
+  const d = parseLocalDay(exclusive);
+  return d ? toISODate(addDays(d, -1)) : "";
+}
+
+function nextDay(day: string): string {
+  const d = parseLocalDay(day);
+  return d ? toISODate(addDays(d, 1)) : day;
+}
+
 export default function History() {
   const [params, setParams] = useSearchParams();
   const [page, setPage] = useState(1);
   const [topLimit, setTopLimit] = useState(10);
+  const [qInput, setQInput] = useState(() => params.get("q") ?? "");
 
   const filters = {
     start: params.get("start") || undefined,
@@ -34,19 +52,35 @@ export default function History() {
     hour: params.get("hour") ? Number(params.get("hour")) : undefined,
   };
 
-  const setFilter = (patch: Record<string, string | undefined>) => {
+  useEffect(() => {
+    setQInput(params.get("q") ?? "");
+  }, [params]);
+
+  const setFilter = (patch: Record<string, string | undefined>, replace = true) => {
     const next = new URLSearchParams(params);
     for (const [k, v] of Object.entries(patch)) {
-      if (v === undefined) next.delete(k);
+      if (v === undefined || v === "") next.delete(k);
       else next.set(k, v);
     }
-    setParams(next, { replace: false });
+    setParams(next, { replace });
     setPage(1);
   };
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const clean = qInput.trim();
+      const current = params.get("q") ?? "";
+      if (clean !== current) {
+        setFilter({ q: clean || undefined }, true);
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qInput]);
+
   const groups = useQuery({
     queryKey: ["groups"],
-    queryFn: () => api<{ groups: Array<{ id: number; name: string }> }>("/groups"),
+    queryFn: () => api<Group[]>("/groups"),
   });
 
   const summary = useQuery({
@@ -72,10 +106,12 @@ export default function History() {
 
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-lg font-bold">观看历史</h1>
+      <header className="flex flex-wrap items-center gap-3">
+        <h1 className="text-lg font-bold">观看历史</h1>
+        <span className="text-xs text-slate-500">Asia/Shanghai 时区统一口径</span>
+      </header>
 
-      {/* -------- filters (real server-side predicates, written to URL) -------- */}
-      <Card className="flex flex-wrap items-end gap-2">
+      <Card className="flex flex-wrap items-end gap-2.5">
         <label className="flex flex-col gap-1 text-xs text-slate-400">
           开始日期（上海）
           <Input
@@ -105,7 +141,7 @@ export default function History() {
             className="w-36"
           >
             <option value="">全部分组</option>
-            {(groups.data?.groups ?? []).map((g) => (
+            {(groups.data ?? []).map((g) => (
               <option key={g.id} value={g.id}>
                 {g.name}
               </option>
@@ -115,18 +151,21 @@ export default function History() {
         <label className="flex flex-col gap-1 text-xs text-slate-400">
           搜索（标题/UP/BV号）
           <Input
-            value={filters.q ?? ""}
-            onChange={(e) => setFilter({ q: e.target.value || undefined })}
-            placeholder="回车或失焦生效"
+            value={qInput}
+            onChange={(e) => setQInput(e.target.value)}
+            placeholder="输入关键词即时筛选…"
             className="w-52"
-            onBlur={(e) => setFilter({ q: e.target.value || undefined })}
           />
         </label>
         {hasFilters && (
           <button
             type="button"
-            className="px-2 py-1.5 text-xs rounded-md border border-slate-700 text-slate-300 transition-colors duration-150 hover:bg-white/5"
-            onClick={() => setParams(new URLSearchParams(), { replace: false })}
+            className="px-2.5 py-1.5 text-xs rounded-[var(--lumi-radius-sm)] border border-slate-700 text-slate-300 transition-colors duration-150 hover:bg-white/5"
+            onClick={() => {
+              setQInput("");
+              setParams(new URLSearchParams(), { replace: true });
+              setPage(1);
+            }}
           >
             清除筛选
           </button>
@@ -140,7 +179,6 @@ export default function History() {
       ) : (
         summary.data && (
           <>
-            {/* -------- stat cards (clickable into filtered detail) -------- */}
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
               <StatCard
                 label="区间观看记录"
@@ -172,10 +210,19 @@ export default function History() {
                 title="每日观看"
                 metric="记录数（Asia/Shanghai 日界）"
                 hint="点击柱形查看当天明细"
-                optionFactory={(theme) => dailyBarOption(theme, summary.data!.daily_counts.map((d) => ({ date: d.day, views: d.views, covered: d.covered })))}
+                optionFactory={(theme) =>
+                  dailyBarOption(
+                    theme,
+                    summary.data!.daily_counts.map((d) => ({
+                      date: d.day,
+                      views: d.views,
+                      covered: d.covered,
+                    })),
+                  )
+                }
                 onPointClick={(p) => {
                   const day = summary.data!.daily_counts[p.dataIndex]?.day;
-                  if (day) setFilter({ start: day, end: nextDay(day) });
+                  if (day) setFilter({ start: day, end: nextDay(day) }, false);
                 }}
                 table={{
                   columns: [{ label: "日期" }, { label: "记录数", align: "right" }],
@@ -193,12 +240,12 @@ export default function History() {
                       name: u.uname ?? `昵称暂不可用（UID ${u.mid}）`,
                       value: u.views,
                     })),
-                    "条"
+                    "条",
                   )
                 }
                 onPointClick={(p) => {
                   const up = shownTop[p.dataIndex];
-                  if (up) setFilter({ up_mid: String(up.mid) });
+                  if (up) setFilter({ up_mid: String(up.mid) }, false);
                 }}
                 actions={
                   <Select
@@ -221,15 +268,27 @@ export default function History() {
         )
       )}
 
-      {/* -------- detail list -------- */}
-      {filters.up_mid && (
-        <p className="text-xs text-slate-400 px-1">
-          <Badge tone="info">筛选：UP mid={filters.up_mid}</Badge>{" "}
-          <button className="underline" onClick={() => setFilter({ up_mid: undefined })}>
-            移除
-          </button>
-        </p>
+      {(filters.up_mid != null || filters.hour != null) && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 px-1">
+          {filters.up_mid != null && (
+            <span className="inline-flex items-center gap-1">
+              <Badge tone="info">筛选：UP mid={filters.up_mid}</Badge>
+              <button type="button" className="underline" onClick={() => setFilter({ up_mid: undefined })}>
+                移除
+              </button>
+            </span>
+          )}
+          {filters.hour != null && (
+            <span className="inline-flex items-center gap-1">
+              <Badge tone="info">筛选：{String(filters.hour).padStart(2, "0")}:00 时段</Badge>
+              <button type="button" className="underline" onClick={() => setFilter({ hour: undefined })}>
+                移除
+              </button>
+            </span>
+          )}
+        </div>
       )}
+
       {list.isLoading ? (
         <Spinner />
       ) : list.isError ? (
@@ -265,10 +324,20 @@ export default function History() {
                       </a>
                     </td>
                     <td className="py-2 px-2 whitespace-nowrap">
-                      {item.up_uname ?? (item.up_mid ? `UID ${item.up_mid}` : "—")}
+                      {item.up_mid ? (
+                        <button
+                          type="button"
+                          onClick={() => setFilter({ up_mid: String(item.up_mid) }, false)}
+                          className="hover:text-indigo-300 transition-colors"
+                          title={`按 UP ${item.up_uname ?? item.up_mid} 筛选`}
+                        >
+                          {item.up_uname ?? `UID ${item.up_mid}`}
+                        </button>
+                      ) : (
+                        item.up_uname ?? "—"
+                      )}
                     </td>
                     <td className="py-2 px-2 whitespace-nowrap tabular-nums">
-                      {/* hover crossfades absolute Shanghai time -> relative time */}
                       <span className="relative inline-block">
                         <span className="transition-opacity duration-200 group-hover:opacity-0">
                           {formatDateTimeShanghai(item.view_at_shanghai ?? item.view_at)}
@@ -281,7 +350,7 @@ export default function History() {
                         </span>
                       </span>
                     </td>
-                    <td className="py-2 px-2 whitespace-nowrap">
+                    <td className="py-2 px-2 whitespace-nowrap tabular-nums">
                       {formatProgress(item.progress)}
                       {item.duration_seconds ? (
                         <span className="text-slate-500 text-xs"> / {Math.round(item.duration_seconds / 60)} 分</span>
@@ -293,11 +362,12 @@ export default function History() {
             </table>
           </div>
           <div className="flex items-center justify-between mt-3 text-sm">
-            <span className="text-slate-400">
+            <span className="text-slate-400 tabular-nums">
               共 {list.data.total} 条 · 第 {page} / {Math.max(1, Math.ceil(list.data.total / PAGE_SIZE))} 页
             </span>
             <span className="flex gap-2">
               <button
+                type="button"
                 className="px-3 py-1 rounded-md border border-slate-700 text-slate-300 transition-colors duration-150 hover:bg-white/5 disabled:opacity-40"
                 disabled={page <= 1}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
@@ -305,6 +375,7 @@ export default function History() {
                 上一页
               </button>
               <button
+                type="button"
                 className="px-3 py-1 rounded-md border border-slate-700 text-slate-300 transition-colors duration-150 hover:bg-white/5 disabled:opacity-40"
                 disabled={page >= Math.ceil(list.data.total / PAGE_SIZE)}
                 onClick={() => setPage((p) => p + 1)}
@@ -329,24 +400,10 @@ function StatCard({
   hint?: string;
 }) {
   return (
-    // .surface 是未分层规则，压过 Tailwind 背景类 —— hover 用 transform/shadow
-    <Card className="transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-[0_10px_28px_rgba(0,0,0,0.35)]">
+    <Card className="surface-interactive">
       <div className="text-xl font-bold tabular-nums">{value}</div>
       <div className="text-xs text-slate-400 mt-1">{label}</div>
       {hint && <div className="text-[11px] text-slate-500 mt-0.5">{hint}</div>}
     </Card>
   );
-}
-
-/** end filter is exclusive; the date input shows the inclusive last day. */
-function endDateInput(exclusive: string): string {
-  const d = new Date(`${exclusive}T00:00:00`);
-  d.setDate(d.getDate() - 1);
-  return d.toISOString().slice(0, 10);
-}
-
-function nextDay(day: string): string {
-  const d = new Date(`${day}T00:00:00`);
-  d.setDate(d.getDate() + 1);
-  return d.toISOString().slice(0, 10);
 }

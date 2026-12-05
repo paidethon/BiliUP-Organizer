@@ -25,6 +25,10 @@ def put_section(section: str, payload: dict, admin: CurrentAdmin, db: DbSession)
     if section not in _SECTIONS:
         raise bad_request(f"unknown settings section: {section}")
     result = update_section(db, section, payload)
+    if section in ("sync", "reminders"):
+        from app.scheduler import reload_scheduler
+
+        reload_scheduler()
     log_action(db, admin.username, "settings.update", entity_type="settings", entity_id=section)
     return result
 

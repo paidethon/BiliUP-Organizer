@@ -39,7 +39,10 @@ function SkeletonCard() {
 
 export function SuggestionList(props: SuggestionListProps) {
   const { items, loading, error, selected, skipped, actionable } = props;
-  const selectable = useMemo(() => items.filter((s) => s.status === "pending"), [items]);
+  const selectable = useMemo(
+    () => items.filter((s) => s.status === "pending" || s.status === "unclassifiable"),
+    [items],
+  );
   // 跳过的卡片沉底，靠前的未处理项自然成为下一张
   const ordered = useMemo(
     () => [...items].sort((a, b) => Number(skipped.has(a.id)) - Number(skipped.has(b.id))),
