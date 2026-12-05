@@ -609,33 +609,35 @@ def _by_group(
     if group_id is not None:
         non_ex_q = non_ex_q.filter(GroupMember.group_id == group_id)
 
+    nonex_bucket = func.coalesce(GroupLocal.name, "未关注/其他")
     non_exclusive = (
         non_ex_q.with_entities(
-            func.coalesce(GroupLocal.name, "未关注/其他").label("name"),
+            nonex_bucket.label("g_bucket"),
             func.count().label("views"),
             func.coalesce(func.sum(_WATCH_SECONDS), 0).label("seconds"),
             func.count(func.distinct(WatchHistory.up_mid)).label("ups"),
         )
-        .group_by("name")
+        .group_by(nonex_bucket)
         .order_by(func.count().desc())
         .limit(limit)
         .all()
     )
 
     prim_q = _scope_filter(db.query(WatchHistory), start_utc, end_utc, group_id, up_mid)
+    prim_bucket = case(
+        (UpUser.mid.is_(None), "未关注 UP"),
+        (UpUser.missing.is_(True), "未关注 UP"),
+        else_=func.coalesce(GroupLocal.name, "未分组"),
+    )
     primary = (
         prim_q.join(UpUser, UpUser.mid == WatchHistory.up_mid, isouter=True)
         .join(GroupLocal, GroupLocal.id == UpUser.group_id, isouter=True)
         .with_entities(
-            case(
-                (UpUser.mid.is_(None), "未关注 UP"),
-                (UpUser.missing.is_(True), "未关注 UP"),
-                else_=func.coalesce(GroupLocal.name, "未分组"),
-            ).label("name"),
+            prim_bucket.label("p_bucket"),
             func.count().label("views"),
             func.coalesce(func.sum(_WATCH_SECONDS), 0).label("seconds"),
         )
-        .group_by("name")
+        .group_by(prim_bucket)
         .order_by(func.count().desc())
         .limit(limit)
         .all()
