@@ -531,11 +531,11 @@ def classify_batch(
             taxonomy.set_status_labels(db, mid, ["待整理"], source="ai")
             result["unclassifiable"] += 1
         elif auto_apply and confidence >= threshold:
+            memberships.clear_memberships(db, up)
             up.group_id = group.id  # primary
             memberships.add_membership(db, up, group.id)
             content_tags = [t for t in tags if t not in DURATION_GROUPS]
-            if content_tags:
-                taxonomy.set_up_tags(db, mid, content_tags, source="ai")
+            taxonomy.set_up_tags(db, mid, content_tags, source="ai")
             # duration groups join as SECONDARY memberships next to the just
             # applied content category — never on their own
             for duration_name in duration_tags:

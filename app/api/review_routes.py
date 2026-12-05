@@ -128,6 +128,7 @@ def decide(payload: ReviewDecideIn, admin: CurrentAdmin, db: DbSession) -> dict:
             if group is not None and up is not None:
                 s.suggested_group_id = group.id
                 s.suggested_group_name = group.name
+                memberships.clear_memberships(db, up)
                 up.group_id = group.id  # primary
                 memberships.add_membership(db, up, group.id)
                 if payload.override_tags is not None:
