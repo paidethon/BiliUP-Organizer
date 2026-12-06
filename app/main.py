@@ -152,11 +152,11 @@ def create_app() -> FastAPI:
     app.include_router(system_routes.router, prefix="/api/v1")
     app.include_router(tags_routes.router, prefix="/api/v1")
 
-    @app.get("/healthz")
+    @app.api_route("/healthz", methods=["GET", "HEAD"])
     def healthz() -> dict:
         return {"status": "ok", "version": __version__}
 
-    @app.get("/readyz")
+    @app.api_route("/readyz", methods=["GET", "HEAD"])
     def readyz() -> dict:
         from app.db import get_engine
 
@@ -239,7 +239,7 @@ def _mount_spa(app: FastAPI) -> None:
 
     app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
 
-    @app.get("/{full_path:path}", include_in_schema=False)
+    @app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     def spa(full_path: str) -> Response:
         if full_path.startswith(("api/", "feed/", "healthz", "readyz")):
             from app.errors import not_found
@@ -248,7 +248,7 @@ def _mount_spa(app: FastAPI) -> None:
         candidate = dist / full_path
         if full_path and candidate.is_file():
             return FileResponse(candidate)
-        return FileResponse(dist / "index.html")
+        return FileResponse(dist / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 app = create_app()
